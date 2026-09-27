@@ -1,0 +1,80 @@
+namespace NaxCopy.Core;
+
+public enum CopyMode { Copy, Move }
+
+/// <summary>What to do when a target file already exists. <see cref="Ask"/> defers to <see cref="CopyJob.ConflictResolver"/>.</summary>
+public enum ConflictPolicy { Ask, Overwrite, Skip, OverwriteIfNewer, KeepBoth }
+
+public enum ConflictAction { Overwrite, Skip, KeepBoth }
+
+public enum JobState { Pending, Planning, Running, Paused, Verifying, Completed, Cancelled, Failed }
+
+public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destination, CopyMode Mode);
+
+public sealed class CopyOptions
+{
+    public ConflictPolicy Conflict { get; set; } = ConflictPolicy.Ask;
+
+    /// <summary>Re-read source and target after copying and compare XXH128 hashes. Forced on for cross-volume moves before a source is deleted.</summary>
+    public bool Verify { get; set; }
+
+    /// <summary>Worker counts; null picks them from the source and destination media.</summary>
+    public CopyTuning? Tuning { get; set; }
+
+    /// <summary>Retries for transient errors (sharing or lock violations) before a file counts as failed.</summary>
+    public int Retries { get; set; } = 2;
+
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>CopyFile2 with COPY_FILE_NO_BUFFERING for files above the large-file threshold, so big copies don't flush the file cache.</summary>
+    public bool UnbufferedLargeFiles { get; set; } = true;
+
+    public bool PreserveDirectoryTimestamps { get; set; } = true;
+
+    public bool CheckFreeSpace { get; set; } = true;
+}
+
+public sealed record ConflictInfo(string Source, string Target, long SourceSize, DateTime SourceModifiedUtc, long TargetSize, DateTime TargetModifiedUtc);
+
+public sealed record ConflictResolution(ConflictAction Action, bool ApplyToAll);
+
+public enum ItemOutcome { Copied, Moved, Skipped, Failed, VerifyFailed }
+
+public sealed record ItemFailure(string Source, string Target, string Message, int ErrorCode, bool IsVerification = false);
+
+public sealed record CopyResult(
+    JobState State,
+    long FilesCopied,
+    long FilesSkipped,
+    long FilesVerified,
+    long BytesCopied,
+    TimeSpan Elapsed,
+    IReadOnlyList<ItemFailure> Failures,
+    IReadOnlyList<string> Notes)
+{
+    public double FilesPerSecond => Elapsed.TotalSeconds > 0 ? FilesCopied / Elapsed.TotalSeconds : 0;
+    public double BytesPerSecond => Elapsed.TotalSeconds > 0 ? BytesCopied / Elapsed.TotalSeconds : 0;
+}
+
+public sealed class InsufficientSpaceException(long required, long available, string destination)
+    : IOException($"Not enough free space on {destination}: {ByteFormat.Format(required)} needed, {ByteFormat.Format(available)} free.")
+{
+    public long Required { get; } = required;
+    public long Available { get; } = available;
+}
+
+public static class ByteFormat
+{
+    private static readonly string[] Units = ["B", "KB", "MB", "GB", "TB"];
+
+    public static string Format(double bytes)
+    {
+        var unit = 0;
+        while (bytes >= 1024 && unit < Units.Length - 1)
+        {
+            bytes /= 1024;
+            unit++;
+        }
+        return unit == 0 ? $"{bytes:0} {Units[unit]}" : $"{bytes:0.0} {Units[unit]}";
+    }
+}

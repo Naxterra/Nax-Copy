@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="CancelJobButton.Content" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Clear finished</value></data>
+  <data name="Close" xml:space="preserve"><value>Close</value></data>
+  <data name="CloseRunningBody" xml:space="preserve"><value>Closing cancels them. Files already copied stay where they are; a file in progress is removed.</value></data>
+  <data name="CloseRunningConfirm" xml:space="preserve"><value>Cancel jobs and close</value></data>
+  <data name="CloseRunningKeep" xml:space="preserve"><value>Keep running</value></data>
+  <data name="CloseRunningTitle" xml:space="preserve"><value>Jobs are still running</value></data>
+  <data name="ConflictApplyToAll" xml:space="preserve"><value>Do this for all conflicts in this job</value></data>
+  <data name="ConflictBody" xml:space="preserve"><value>The destination already has a file named “{0}”.</value></data>
+  <data name="ConflictKeepBoth" xml:space="preserve"><value>Keep both</value></data>
+  <data name="ConflictNewer" xml:space="preserve"><value>(newer)</value></data>
+  <data name="ConflictReplace" xml:space="preserve"><value>Replace</value></data>
+  <data name="ConflictSkip" xml:space="preserve"><value>Skip</value></data>
+  <data name="ConflictSource" xml:space="preserve"><value>New</value></data>
+  <data name="ConflictTarget" xml:space="preserve"><value>Existing</value></data>
+  <data name="ConflictTitle" xml:space="preserve"><value>File already exists</value></data>
+  <data name="DoneCopied" xml:space="preserve"><value>{0} copied</value></data>
+  <data name="DoneMoved" xml:space="preserve"><value>{0} moved</value></data>
+  <data name="DoneSkipped" xml:space="preserve"><value>{0} skipped</value></data>
+  <data name="DoneTime" xml:space="preserve"><value>{0} in {1} ({2}/s)</value></data>
+  <data name="DoneVerified" xml:space="preserve"><value>{0} verified</value></data>
+  <data name="EmptyIntegrationOff" xml:space="preserve"><value>The Explorer takeover is switched off in Settings, so Explorer copies as usual.</value></data>
+  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Copy, cut, paste and drag files in Explorer as usual — Nax-Copy takes over and the job shows up here. Moves within one drive stay with Explorer, because they are instant.</value></data>
+  <data name="EmptyNoIntegration" xml:space="preserve"><value>The Explorer integration is not installed. Reinstall Nax-Copy to have it take over copy and paste.</value></data>
+  <data name="EmptyTitle.Text" xml:space="preserve"><value>No copy jobs</value></data>
+  <data name="ErrorsCopy" xml:space="preserve"><value>Copy list</value></data>
+  <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
+  <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
+  <data name="OpenTargetButton.Content" xml:space="preserve"><value>Open destination</value></data>
+  <data name="Pause" xml:space="preserve"><value>Pause</value></data>
+  <data name="PolicyAsk" xml:space="preserve"><value>Ask</value></data>
+  <data name="PolicyKeepBoth" xml:space="preserve"><value>Keep both (numbered copy)</value></data>
+  <data name="PolicyOverwrite" xml:space="preserve"><value>Replace</value></data>
+  <data name="PolicyOverwriteIfNewer" xml:space="preserve"><value>Replace if newer</value></data>
+  <data name="PolicySkip" xml:space="preserve"><value>Skip</value></data>
+  <data name="ProgressBytes" xml:space="preserve"><value>{0} of {1}</value></data>
+  <data name="ProgressErrors" xml:space="preserve"><value>{0} errors</value></data>
+  <data name="ProgressErrorsOne" xml:space="preserve"><value>{0} error</value></data>
+  <data name="ProgressFiles" xml:space="preserve"><value>{0} of {1} files</value></data>
+  <data name="ProgressFilesOne" xml:space="preserve"><value>{0} of {1} file</value></data>
+  <data name="ProgressRemaining" xml:space="preserve"><value>{0} left</value></data>
+  <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} files/s</value></data>
+  <data name="RemoveJobButton.Content" xml:space="preserve"><value>Remove</value></data>
+  <data name="Resume" xml:space="preserve"><value>Resume</value></data>
+  <data name="RetryButton.Content" xml:space="preserve"><value>Retry failed</value></data>
+  <data name="RetryPrefix" xml:space="preserve"><value>Retry: </value></data>
+  <data name="SettingsButton.Content" xml:space="preserve"><value>Settings</value></data>
+  <data name="SettingsClose.Header" xml:space="preserve"><value>Close the window when all jobs finished without errors</value></data>
+  <data name="SettingsConflict.Header" xml:space="preserve"><value>When a file already exists</value></data>
+  <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
+  <data name="SettingsDialog.Title" xml:space="preserve"><value>Settings</value></data>
+  <data name="SettingsIntegration.Header" xml:space="preserve"><value>Take over copy, paste and drag in Explorer</value></data>
+  <data name="SettingsIntegrationHint" xml:space="preserve"><value>When off, Explorer copies with its own engine again. Takes effect immediately.</value></data>
+  <data name="SettingsIntegrationMissing" xml:space="preserve"><value>The Explorer integration is not installed.</value></data>
+  <data name="SettingsLanguage.Header" xml:space="preserve"><value>Language</value></data>
+  <data name="SettingsLanguageHint.Text" xml:space="preserve"><value>Takes effect the next time Nax-Copy starts.</value></data>
+  <data name="SettingsQueue.Header" xml:space="preserve"><value>Jobs on the same drive run one after another</value></data>
+  <data name="SettingsVerify.Header" xml:space="preserve"><value>Verify copies (reads everything twice)</value></data>
+  <data name="SettingsVerifyHint.Text" xml:space="preserve"><value>Compares a checksum of each file with its copy, read back from the disk. Moves to another drive are always verified before the original is deleted.</value></data>
+  <data name="ShowErrorsButton.Content" xml:space="preserve"><value>Show errors</value></data>
+  <data name="StartNowButton.Content" xml:space="preserve"><value>Start now</value></data>
+  <data name="StateCancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="StateDone" xml:space="preserve"><value>Done</value></data>
+  <data name="StateDoneWithErrors" xml:space="preserve"><value>Done, {0} errors</value></data>
+  <data name="StateDoneWithErrorsOne" xml:space="preserve"><value>Done, {0} error</value></data>
+  <data name="StateFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="StatePaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="StatePlanning" xml:space="preserve"><value>Preparing…</value></data>
+  <data name="StateRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="StateWaiting" xml:space="preserve"><value>Waiting</value></data>
+  <data name="SummaryFinished" xml:space="preserve"><value>{0} finished</value></data>
+  <data name="SummaryRunning" xml:space="preserve"><value>{0} running</value></data>
+  <data name="SummaryRunningOne" xml:space="preserve"><value>{0} running</value></data>
+  <data name="SummaryWaiting" xml:space="preserve"><value>{0} waiting</value></data>
+  <data name="SummaryWaitingOne" xml:space="preserve"><value>{0} waiting</value></data>
+  <data name="TitleCopy" xml:space="preserve"><value>Copy {0} items to {1}</value></data>
+  <data name="TitleCopyCount" xml:space="preserve"><value>Copy {0} files ({1}) to {2}</value></data>
+  <data name="TitleCopyCountOne" xml:space="preserve"><value>Copy {0} file ({1}) to {2}</value></data>
+  <data name="TitleCopyOne" xml:space="preserve"><value>Copy {0} item to {1}</value></data>
+  <data name="TitleMove" xml:space="preserve"><value>Move {0} items to {1}</value></data>
+  <data name="TitleMoveCount" xml:space="preserve"><value>Move {0} files ({1}) to {2}</value></data>
+  <data name="TitleMoveCountOne" xml:space="preserve"><value>Move {0} file ({1}) to {2}</value></data>
+  <data name="TitleMoveOne" xml:space="preserve"><value>Move {0} item to {1}</value></data>
+  <data name="WaitingDetail" xml:space="preserve"><value>Waits for the job that uses the same drive. “Start now” runs both at once.</value></data>
+</root>

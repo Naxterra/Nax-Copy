@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="CancelJobButton.Content" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Erledigte entfernen</value></data>
+  <data name="Close" xml:space="preserve"><value>Schließen</value></data>
+  <data name="CloseRunningBody" xml:space="preserve"><value>Beim Schließen werden sie abgebrochen. Bereits kopierte Dateien bleiben erhalten, eine halb kopierte Datei wird entfernt.</value></data>
+  <data name="CloseRunningConfirm" xml:space="preserve"><value>Aufträge abbrechen und schließen</value></data>
+  <data name="CloseRunningKeep" xml:space="preserve"><value>Weiterlaufen lassen</value></data>
+  <data name="CloseRunningTitle" xml:space="preserve"><value>Es laufen noch Aufträge</value></data>
+  <data name="ConflictApplyToAll" xml:space="preserve"><value>Für alle Konflikte in diesem Auftrag</value></data>
+  <data name="ConflictBody" xml:space="preserve"><value>Im Ziel gibt es bereits eine Datei „{0}“.</value></data>
+  <data name="ConflictKeepBoth" xml:space="preserve"><value>Beide behalten</value></data>
+  <data name="ConflictNewer" xml:space="preserve"><value>(neuer)</value></data>
+  <data name="ConflictReplace" xml:space="preserve"><value>Ersetzen</value></data>
+  <data name="ConflictSkip" xml:space="preserve"><value>Überspringen</value></data>
+  <data name="ConflictSource" xml:space="preserve"><value>Neu</value></data>
+  <data name="ConflictTarget" xml:space="preserve"><value>Vorhanden</value></data>
+  <data name="ConflictTitle" xml:space="preserve"><value>Datei existiert bereits</value></data>
+  <data name="DoneCopied" xml:space="preserve"><value>{0} kopiert</value></data>
+  <data name="DoneMoved" xml:space="preserve"><value>{0} verschoben</value></data>
+  <data name="DoneSkipped" xml:space="preserve"><value>{0} übersprungen</value></data>
+  <data name="DoneTime" xml:space="preserve"><value>{0} in {1} ({2}/s)</value></data>
+  <data name="DoneVerified" xml:space="preserve"><value>{0} geprüft</value></data>
+  <data name="EmptyIntegrationOff" xml:space="preserve"><value>Die Übernahme im Explorer ist in den Einstellungen ausgeschaltet; der Explorer kopiert wie gewohnt.</value></data>
+  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Kopieren, Ausschneiden, Einfügen und Ziehen im Explorer wie gewohnt — Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks bleibt beim Explorer, weil es sofort geht.</value></data>
+  <data name="EmptyNoIntegration" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert. Installieren Sie Nax-Copy neu, damit es Kopieren und Einfügen übernimmt.</value></data>
+  <data name="EmptyTitle.Text" xml:space="preserve"><value>Keine Kopieraufträge</value></data>
+  <data name="ErrorsCopy" xml:space="preserve"><value>Liste kopieren</value></data>
+  <data name="ErrorsTitle" xml:space="preserve"><value>{0} Fehler</value></data>
+  <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
+  <data name="OpenTargetButton.Content" xml:space="preserve"><value>Ziel öffnen</value></data>
+  <data name="Pause" xml:space="preserve"><value>Pausieren</value></data>
+  <data name="PolicyAsk" xml:space="preserve"><value>Fragen</value></data>
+  <data name="PolicyKeepBoth" xml:space="preserve"><value>Beide behalten (nummerierte Kopie)</value></data>
+  <data name="PolicyOverwrite" xml:space="preserve"><value>Ersetzen</value></data>
+  <data name="PolicyOverwriteIfNewer" xml:space="preserve"><value>Ersetzen, wenn neuer</value></data>
+  <data name="PolicySkip" xml:space="preserve"><value>Überspringen</value></data>
+  <data name="ProgressBytes" xml:space="preserve"><value>{0} von {1}</value></data>
+  <data name="ProgressErrors" xml:space="preserve"><value>{0} Fehler</value></data>
+  <data name="ProgressErrorsOne" xml:space="preserve"><value>{0} Fehler</value></data>
+  <data name="ProgressFiles" xml:space="preserve"><value>{0} von {1} Dateien</value></data>
+  <data name="ProgressFilesOne" xml:space="preserve"><value>{0} von {1} Datei</value></data>
+  <data name="ProgressRemaining" xml:space="preserve"><value>noch {0}</value></data>
+  <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} Dateien/s</value></data>
+  <data name="RemoveJobButton.Content" xml:space="preserve"><value>Entfernen</value></data>
+  <data name="Resume" xml:space="preserve"><value>Fortsetzen</value></data>
+  <data name="RetryButton.Content" xml:space="preserve"><value>Fehlgeschlagene wiederholen</value></data>
+  <data name="RetryPrefix" xml:space="preserve"><value>Wiederholung: </value></data>
+  <data name="SettingsButton.Content" xml:space="preserve"><value>Einstellungen</value></data>
+  <data name="SettingsClose.Header" xml:space="preserve"><value>Fenster schließen, wenn alle Aufträge fehlerfrei fertig sind</value></data>
+  <data name="SettingsConflict.Header" xml:space="preserve"><value>Wenn eine Datei bereits existiert</value></data>
+  <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Speichern</value></data>
+  <data name="SettingsDialog.Title" xml:space="preserve"><value>Einstellungen</value></data>
+  <data name="SettingsIntegration.Header" xml:space="preserve"><value>Kopieren, Einfügen und Ziehen im Explorer übernehmen</value></data>
+  <data name="SettingsIntegrationHint" xml:space="preserve"><value>Ausgeschaltet kopiert der Explorer wieder selbst. Gilt sofort.</value></data>
+  <data name="SettingsIntegrationMissing" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert.</value></data>
+  <data name="SettingsLanguage.Header" xml:space="preserve"><value>Sprache</value></data>
+  <data name="SettingsLanguageHint.Text" xml:space="preserve"><value>Wird beim nächsten Start von Nax-Copy übernommen.</value></data>
+  <data name="SettingsQueue.Header" xml:space="preserve"><value>Aufträge auf demselben Laufwerk nacheinander ausführen</value></data>
+  <data name="SettingsVerify.Header" xml:space="preserve"><value>Kopien prüfen (liest alles zweimal)</value></data>
+  <data name="SettingsVerifyHint.Text" xml:space="preserve"><value>Vergleicht eine Prüfsumme jeder Datei mit ihrer Kopie, direkt vom Datenträger gelesen. Verschieben auf ein anderes Laufwerk wird immer geprüft, bevor das Original gelöscht wird.</value></data>
+  <data name="ShowErrorsButton.Content" xml:space="preserve"><value>Fehler anzeigen</value></data>
+  <data name="StartNowButton.Content" xml:space="preserve"><value>Jetzt starten</value></data>
+  <data name="StateCancelled" xml:space="preserve"><value>Abgebrochen</value></data>
+  <data name="StateDone" xml:space="preserve"><value>Fertig</value></data>
+  <data name="StateDoneWithErrors" xml:space="preserve"><value>Fertig, {0} Fehler</value></data>
+  <data name="StateDoneWithErrorsOne" xml:space="preserve"><value>Fertig, {0} Fehler</value></data>
+  <data name="StateFailed" xml:space="preserve"><value>Fehlgeschlagen</value></data>
+  <data name="StatePaused" xml:space="preserve"><value>Pausiert</value></data>
+  <data name="StatePlanning" xml:space="preserve"><value>Wird vorbereitet…</value></data>
+  <data name="StateRunning" xml:space="preserve"><value>Läuft</value></data>
+  <data name="StateWaiting" xml:space="preserve"><value>Wartet</value></data>
+  <data name="SummaryFinished" xml:space="preserve"><value>{0} erledigt</value></data>
+  <data name="SummaryRunning" xml:space="preserve"><value>{0} laufen</value></data>
+  <data name="SummaryRunningOne" xml:space="preserve"><value>{0} läuft</value></data>
+  <data name="SummaryWaiting" xml:space="preserve"><value>{0} warten</value></data>
+  <data name="SummaryWaitingOne" xml:space="preserve"><value>{0} wartet</value></data>
+  <data name="TitleCopy" xml:space="preserve"><value>{0} Elemente nach {1} kopieren</value></data>
+  <data name="TitleCopyCount" xml:space="preserve"><value>{0} Dateien ({1}) nach {2} kopieren</value></data>
+  <data name="TitleCopyCountOne" xml:space="preserve"><value>{0} Datei ({1}) nach {2} kopieren</value></data>
+  <data name="TitleCopyOne" xml:space="preserve"><value>{0} Element nach {1} kopieren</value></data>
+  <data name="TitleMove" xml:space="preserve"><value>{0} Elemente nach {1} verschieben</value></data>
+  <data name="TitleMoveCount" xml:space="preserve"><value>{0} Dateien ({1}) nach {2} verschieben</value></data>
+  <data name="TitleMoveCountOne" xml:space="preserve"><value>{0} Datei ({1}) nach {2} verschieben</value></data>
+  <data name="TitleMoveOne" xml:space="preserve"><value>{0} Element nach {1} verschieben</value></data>
+  <data name="WaitingDetail" xml:space="preserve"><value>Wartet auf den Auftrag, der dasselbe Laufwerk nutzt. „Jetzt starten“ lässt beide gleichzeitig laufen.</value></data>
+</root>

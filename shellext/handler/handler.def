@@ -1,0 +1,4 @@
+LIBRARY NaxCopyShell
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix
+    xmlns="http://wixtoolset.org/schemas/v4/wxs"
+    xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+      Name="Nax-Copy"
+      Manufacturer="Naxterra"
+      Version="$(ProductVersion)"
+      UpgradeCode="{BBFD0DE4-9E5B-4CAB-A895-494D913E341B}"
+      Scope="perMachine"
+      Language="!(loc.ProductLanguage)"
+      InstallerVersion="500"
+      Compressed="yes">
+
+    <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="!(loc.DowngradeError)"
+        IgnoreLanguage="yes"
+        Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Nax-Copy" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!-- Updates and repairs go to the folder chosen at first install, not back to the default. -->
+    <Property Id="PREVIOUSINSTALLFOLDER">
+      <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\NaxCopy" Name="InstallFolder" Type="raw" Bitness="always64" />
+    </Property>
+    <SetDirectory Id="INSTALLFOLDER" Value="[PREVIOUSINSTALLFOLDER]" Condition="PREVIOUSINSTALLFOLDER" Sequence="both" />
+
+    <Feature Id="MainFeature" Title="!(loc.MainFeatureTitle)" Level="1" AllowAbsent="no" AllowAdvertise="no">
+      <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="{0123FE91-3695-4755-9416-F499222AA736}" Bitness="always64">
+        <File Id="NaxCopyExe" Source="!(bindpath.Publish)\NaxCopy.exe" KeyPath="yes" />
+        <!-- The Explorer handler starts this when no Nax-Copy is running. -->
+        <RegistryValue Root="HKLM" Key="Software\NaxCopy" Name="AppPath" Value="[INSTALLFOLDER]NaxCopy.exe" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\NaxCopy" Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\NaxCopy.exe" Value="[INSTALLFOLDER]NaxCopy.exe" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\NaxCopy.exe" Name="Path" Value="[INSTALLFOLDER]" Type="string" />
+      </Component>
+
+      <!--
+        Explorer integration: a drag-and-drop handler for drives and folders. Explorer runs it for every paste and
+        drop; it takes over copies and cross-drive moves of files and hands them to NaxCopy.exe.
+      -->
+      <Component Id="ExplorerHandler" Directory="INSTALLFOLDER" Guid="{A8E27328-3AA0-4157-95E9-F14D217E7F43}" Bitness="always64">
+        <File Id="NaxCopyShellDll" Source="!(bindpath.Publish)\NaxCopyShell.dll" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{71612210-29A3-46FA-A753-437108CA15B9}" Value="Nax-Copy Explorer integration" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{71612210-29A3-46FA-A753-437108CA15B9}\InprocServer32" Value="[#NaxCopyShellDll]" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{71612210-29A3-46FA-A753-437108CA15B9}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shellex\DragDropHandlers\NaxCopy" Value="{71612210-29A3-46FA-A753-437108CA15B9}" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shellex\DragDropHandlers\NaxCopy" Value="{71612210-29A3-46FA-A753-437108CA15B9}" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Folder\shellex\DragDropHandlers\NaxCopy" Value="{71612210-29A3-46FA-A753-437108CA15B9}" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{71612210-29A3-46FA-A753-437108CA15B9}" Value="Nax-Copy" Type="string" />
+      </Component>
+
+      <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="{9A3C12EB-4A55-414F-AD71-B7A4D85F8D04}">
+        <Shortcut
+            Id="NaxCopyStartMenuShortcut"
+            Name="Nax-Copy"
+            Description="!(loc.ShortcutDescription)"
+            Target="[INSTALLFOLDER]NaxCopy.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="NaxCopyIcon.ico" />
+        <!-- ICE38/43/57 treat the Start menu as per-user, so the key path has to be under HKCU (same as DiskLoom). -->
+        <RegistryValue Root="HKCU" Key="Software\NaxCopy\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Files Directory="INSTALLFOLDER" Include="!(bindpath.Publish)\**">
+        <Exclude Files="!(bindpath.Publish)\NaxCopy.exe" />
+        <Exclude Files="!(bindpath.Publish)\NaxCopyShell.dll" />
+        <Exclude Files="!(bindpath.Publish)\**\*.pdb" />
+      </Files>
+    </Feature>
+
+    <Icon Id="NaxCopyIcon.ico" SourceFile="!(bindpath.Publish)\Assets\AppIcon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NaxCopyIcon.ico" />
+    <Property Id="ARPCOMMENTS" Value="!(loc.ArpComments)" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
+    <!-- Explorer keeps NaxCopyShell.dll loaded; let Restart Manager offer to restart it instead of requiring a reboot. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="0" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(sys.SOURCEFILEDIR)..\..\src\NaxCopy\Assets\InstallerBanner.png" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)..\..\src\NaxCopy\Assets\InstallerDialog.png" />
+
+    <UI>
+      <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+      <UIRef Id="WixUI_ErrorProgressText" />
+    </UI>
+  </Package>
+</Wix>

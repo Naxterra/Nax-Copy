@@ -1,0 +1,24 @@
+<Project Sdk="WixToolset.Sdk/6.0.2">
+  <PropertyGroup>
+    <OutputType>Package</OutputType>
+    <Platform>x64</Platform>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- One MSI per culture: artifacts\installer\en-US\ and artifacts\installer\de-DE\. -->
+    <Cultures>en-US;de-DE</Cultures>
+    <OutputName>NaxCopy-Setup-x64</OutputName>
+    <OutputPath>$(MSBuildProjectDirectory)\..\..\artifacts\installer\</OutputPath>
+    <NaxCopyVersion Condition="'$(NaxCopyVersion)' == ''">0.1.0</NaxCopyVersion>
+    <DefineConstants>ProductVersion=$(NaxCopyVersion)</DefineConstants>
+    <DefaultCompressionLevel>high</DefaultCompressionLevel>
+    <SuppressIces>ICE03;ICE61</SuppressIces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Filled by tools\Build-NaxCopy.ps1: app + CLI (self-contained win-x64) and NaxCopyShell.dll. -->
+    <BindPath Include="$(MSBuildProjectDirectory)\..\..\artifacts\win-x64">
+      <BindName>Publish</BindName>
+    </BindPath>
+    <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="6.0.2" />
+  </ItemGroup>
+</Project>

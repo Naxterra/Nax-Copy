@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NaxCopy.Core/NaxCopy.Core.csproj" />
+    <Project Path="src/NaxCopy/NaxCopy.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/NaxCopy.Cli/NaxCopy.Cli.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NaxCopy.Core.SmokeTests/NaxCopy.Core.SmokeTests.csproj" />
+  </Folder>
+</Solution>

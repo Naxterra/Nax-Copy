@@ -1,0 +1,249 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using NaxCopy.Core;
+using L = NaxCopy.LocalizationService;
+
+namespace NaxCopy;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly ObservableCollection<JobViewModel> _jobs = [];
+    private readonly DispatcherQueueTimer _timer;
+    private bool _closeConfirmed;
+    private int _autoCloseVersion;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        SystemBackdrop = new MicaBackdrop();
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(700, 540));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = 520;
+            presenter.PreferredMinimumHeight = 320;
+        }
+
+        JobList.ItemsSource = _jobs;
+        _jobs.CollectionChanged += (_, _) => UpdateSummary();
+        _timer = DispatcherQueue.CreateTimer();
+        _timer.Interval = TimeSpan.FromMilliseconds(250);
+        _timer.Tick += (_, _) => RefreshRunning();
+        App.Queue.JobChanged += job => DispatcherQueue.TryEnqueue(() => OnJobChanged(job));
+        AppWindow.Closing += OnClosing;
+        UpdateSummary();
+    }
+
+    public bool IsShown { get; private set; }
+
+    public void ShowAndActivate()
+    {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        IsShown = true;
+        Activate();
+        SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+    }
+
+    private void RootGrid_Loaded(object sender, RoutedEventArgs e) => UpdateSummary();
+
+    private void OnJobChanged(QueuedJob job)
+    {
+        var row = _jobs.FirstOrDefault(r => r.Job == job);
+        if (row is null)
+        {
+            row = new JobViewModel(job);
+            _jobs.Add(row);
+        }
+        row.Refresh();
+        UpdateSummary();
+        if (!_timer.IsRunning && _jobs.Any(static r => !r.IsFinished))
+            _timer.Start();
+        if (job.IsFinished)
+            _ = AutoCloseWhenDoneAsync();
+    }
+
+    private void RefreshRunning()
+    {
+        foreach (var row in _jobs.Where(static r => !r.IsFinished))
+            row.Refresh();
+        UpdateSummary();
+        if (_jobs.All(static r => r.IsFinished))
+            _timer.Stop();
+    }
+
+    private void UpdateSummary()
+    {
+        EmptyPanel.Visibility = _jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyBody.Text = !SettingsStore.ExplorerHandlerInstalled ? L.Get("EmptyNoIntegration")
+            : !SettingsStore.ExplorerIntegration ? L.Get("EmptyIntegrationOff")
+            : L.Get("EmptyIntegrationOn");
+
+        var running = _jobs.Count(static r => !r.IsFinished && !r.Job.IsWaiting);
+        var waiting = _jobs.Count(static r => r.Job.IsWaiting);
+        var finished = _jobs.Count(static r => r.IsFinished);
+        var parts = new List<string>();
+        if (running > 0)
+            parts.Add(L.Plural("SummaryRunning", running, running));
+        if (waiting > 0)
+            parts.Add(L.Plural("SummaryWaiting", waiting, waiting));
+        if (finished > 0)
+            parts.Add(L.Format("SummaryFinished", finished));
+        SummaryText.Text = string.Join(" · ", parts);
+        ClearFinishedButton.IsEnabled = finished > 0;
+    }
+
+    /// <summary>With "close when done": once everything finished cleanly, close after a moment (the process exits with the window).</summary>
+    private async Task AutoCloseWhenDoneAsync()
+    {
+        var version = ++_autoCloseVersion;
+        if (!App.Settings.CloseWhenDone || !CleanlyDone())
+            return;
+        await Task.Delay(1500);
+        if (version == _autoCloseVersion && CleanlyDone() && App.DialogGate.CurrentCount == 1)
+            Close();
+    }
+
+    private bool CleanlyDone() =>
+        !App.Queue.HasActiveJobs && _jobs.Count > 0 && _jobs.All(static r => r.Job.Result is { Failures.Count: 0, State: JobState.Completed or JobState.Cancelled });
+
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (!App.Queue.HasActiveJobs || _closeConfirmed)
+            return;
+
+        args.Cancel = true;
+        await App.DialogGate.WaitAsync();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = L.Get("CloseRunningTitle"),
+                Content = L.Get("CloseRunningBody"),
+                PrimaryButtonText = L.Get("CloseRunningConfirm"),
+                CloseButtonText = L.Get("CloseRunningKeep"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+                return;
+        }
+        finally
+        {
+            App.DialogGate.Release();
+        }
+
+        foreach (var job in App.Queue.Jobs.Where(static j => !j.IsFinished))
+            App.Queue.Cancel(job);
+        // Let running files stop cleanly (a cancelled CopyFile2 removes its partial target) before the process goes.
+        foreach (var job in App.Queue.Jobs)
+        {
+            if (job.Completion is { } completion)
+                await Task.WhenAny(completion, Task.Delay(5000));
+        }
+        _closeConfirmed = true;
+        Close();
+    }
+
+    private static JobViewModel Row(object sender) => (JobViewModel)((FrameworkElement)sender).DataContext;
+
+    private void Pause_Click(object sender, RoutedEventArgs e)
+    {
+        var row = Row(sender);
+        if (row.Job.Job.IsPaused)
+            row.Job.Job.Resume();
+        else
+            row.Job.Job.Pause();
+        row.Refresh();
+    }
+
+    private void StartNow_Click(object sender, RoutedEventArgs e) => App.Queue.StartNow(Row(sender).Job);
+
+    private void Cancel_Click(object sender, RoutedEventArgs e) => App.Queue.Cancel(Row(sender).Job);
+
+    private void Retry_Click(object sender, RoutedEventArgs e)
+    {
+        var job = Row(sender).Job;
+        _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions()));
+    }
+
+    private void OpenTarget_Click(object sender, RoutedEventArgs e)
+    {
+        var destination = Row(sender).Job.Request.Destination;
+        if (Directory.Exists(destination))
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{destination}\"") { UseShellExecute = true });
+    }
+
+    private void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        var row = Row(sender);
+        App.Queue.Remove(row.Job);
+        _jobs.Remove(row);
+    }
+
+    private void ClearFinished_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var row in _jobs.Where(static r => r.IsFinished).ToList())
+        {
+            App.Queue.Remove(row.Job);
+            _jobs.Remove(row);
+        }
+    }
+
+    private async void ShowErrors_Click(object sender, RoutedEventArgs e)
+    {
+        var job = Row(sender).Job;
+        var failures = job.Result?.Failures ?? [];
+        var lines = failures.Select(static f => $"{f.Message}{Environment.NewLine}    {(f.Source.Length > 0 ? f.Source : f.Target)}").ToList();
+        var list = new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = 420 };
+        await App.DialogGate.WaitAsync();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = L.Plural("ErrorsTitle", failures.Count, failures.Count),
+                Content = list,
+                PrimaryButtonText = L.Get("ErrorsCopy"),
+                CloseButtonText = L.Get("Close"),
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                package.SetText(string.Join(Environment.NewLine, failures.Select(static f => $"{f.Source}\t{f.Target}\t{f.Message}")));
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            }
+        }
+        finally
+        {
+            App.DialogGate.Release();
+        }
+    }
+
+    private async void Settings_Click(object sender, RoutedEventArgs e)
+    {
+        await App.DialogGate.WaitAsync();
+        try
+        {
+            var dialog = new SettingsDialog { XamlRoot = Content.XamlRoot };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            App.DialogGate.Release();
+        }
+        UpdateSummary();
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(nint window);
+}

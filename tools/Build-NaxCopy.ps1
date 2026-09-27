@@ -1,0 +1,74 @@
+#requires -Version 7.4
+<#
+.SYNOPSIS
+    Tests, publishes (self-contained win-x64), builds the Explorer DLL and packages Nax-Copy into an English and a German MSI.
+.DESCRIPTION
+    Outputs:
+      artifacts\win-x64\                                  NaxCopy.exe, nxcopy.exe (CLI), NaxCopyShell.dll, runtime
+      artifacts\installer\NaxCopy-Setup-x64.msi          English installer
+      artifacts\installer\NaxCopy-Setup-x64-de-DE.msi    German installer
+    Needs the .NET 11 SDK and Visual Studio Build Tools with the C++ workload (for the Explorer DLL).
+#>
+[CmdletBinding()]
+param(
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version = '0.1.0',
+    [switch]$SkipTests
+)
+
+$ErrorActionPreference = 'Stop'
+$workspaceRoot = Split-Path -Parent $PSScriptRoot
+$appProject = Join-Path $workspaceRoot 'src\NaxCopy\NaxCopy.csproj'
+$cliProject = Join-Path $workspaceRoot 'src\NaxCopy.Cli\NaxCopy.Cli.csproj'
+$testsProject = Join-Path $workspaceRoot 'tests\NaxCopy.Core.SmokeTests\NaxCopy.Core.SmokeTests.csproj'
+$installerProject = Join-Path $workspaceRoot 'installer\NaxCopy\NaxCopy.Installer.wixproj'
+$artifacts = Join-Path $workspaceRoot 'artifacts'
+$publishDirectory = Join-Path $artifacts 'win-x64'
+$installerDirectory = Join-Path $artifacts 'installer'
+
+function Reset-Directory([string]$Path) {
+    $resolvedWorkspace = [IO.Path]::GetFullPath($workspaceRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $resolved = [IO.Path]::GetFullPath($Path)
+    if (-not $resolved.StartsWith($resolvedWorkspace + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clean a directory outside the workspace: $resolved"
+    }
+    if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+}
+
+Push-Location $workspaceRoot
+try {
+    if (-not $SkipTests) {
+        & dotnet run --project $testsProject -c Release
+        if ($LASTEXITCODE -ne 0) { throw 'Smoke tests failed.' }
+    }
+
+    Reset-Directory $publishDirectory
+    & dotnet publish $appProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -o $publishDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'App publish failed.' }
+    # The CLI shares the app's self-contained runtime in the same folder.
+    & dotnet publish $cliProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -o $publishDirectory
+    if ($LASTEXITCODE -ne 0) { throw 'CLI publish failed.' }
+
+    & (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell | Out-Null
+    Copy-Item (Join-Path $workspaceRoot 'shellext\handler\bin\NaxCopyShell.dll') $publishDirectory
+    foreach ($required in 'NaxCopy.exe', 'nxcopy.exe', 'NaxCopyShell.dll') {
+        if (-not (Test-Path (Join-Path $publishDirectory $required))) { throw "$required missing in $publishDirectory" }
+    }
+    # Guard against the CLI publish overwriting the app (case-insensitive names): NaxCopy.exe must be the WinUI app.
+    $appHost = (Get-Item (Join-Path $publishDirectory 'NaxCopy.exe')).VersionInfo
+    if ($appHost.OriginalFilename -ne 'NaxCopy.dll') { throw "NaxCopy.exe in $publishDirectory is not the app ($($appHost.OriginalFilename))." }
+
+    Reset-Directory $installerDirectory
+    & dotnet build $installerProject -c Release -p:NaxCopyVersion=$Version
+    if ($LASTEXITCODE -ne 0) { throw 'MSI build failed.' }
+
+    $english = Join-Path $installerDirectory 'en-US\NaxCopy-Setup-x64.msi'
+    $german = Join-Path $installerDirectory 'de-DE\NaxCopy-Setup-x64.msi'
+    if (-not (Test-Path $english) -or -not (Test-Path $german)) { throw "English and German MSIs were not both built under $installerDirectory." }
+    Copy-Item $english (Join-Path $installerDirectory 'NaxCopy-Setup-x64.msi') -Force
+    Copy-Item $german (Join-Path $installerDirectory 'NaxCopy-Setup-x64-de-DE.msi') -Force
+    Write-Host "English installer: $(Join-Path $installerDirectory 'NaxCopy-Setup-x64.msi')"
+    Write-Host "German installer:  $(Join-Path $installerDirectory 'NaxCopy-Setup-x64-de-DE.msi')"
+} finally {
+    Pop-Location
+}

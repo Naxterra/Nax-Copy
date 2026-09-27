@@ -1,0 +1,243 @@
+using NaxCopy.Core;
+
+// dotnet run -- [--second-volume <folder on another drive>]
+// Everything happens under %TEMP%\NaxCopySmoke (and <folder>\NaxCopySmoke), which is deleted before and after.
+var secondIndex = Array.IndexOf(args, "--second-volume");
+var root = Path.Combine(Path.GetTempPath(), "NaxCopySmoke");
+var otherRoot = secondIndex >= 0 ? Path.Combine(args[secondIndex + 1], "NaxCopySmoke") : null;
+var failures = 0;
+var smallLargeThreshold = new CopyTuning(8, 2, 64 * 1024, LargeFilesAfterSmall: false);
+
+void Check(bool condition, string what)
+{
+    Console.WriteLine($"{(condition ? "ok  " : "FAIL")} {what}");
+    if (!condition)
+        failures++;
+}
+
+void Reset(string path)
+{
+    if (Directory.Exists(path))
+    {
+        foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+            File.SetAttributes(entry, File.GetAttributes(entry) & ~(FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System));
+        Directory.Delete(path, recursive: true);
+    }
+    Directory.CreateDirectory(path);
+}
+
+string BuildTree(string parent)
+{
+    var src = Path.Combine(parent, "tree");
+    var random = new Random(7);
+    for (var d = 0; d < 5; d++)
+    {
+        var dir = Path.Combine(src, $"dir{d}", $"sub{d}");
+        Directory.CreateDirectory(dir);
+        for (var f = 0; f < 40; f++)
+        {
+            var bytes = new byte[random.Next(0, 8192)];
+            random.NextBytes(bytes);
+            File.WriteAllBytes(Path.Combine(dir, $"file{f}.bin"), bytes);
+        }
+    }
+    var big = new byte[3 * 1024 * 1024 + 123]; // above the test's 64 KB large-file threshold
+    random.NextBytes(big);
+    File.WriteAllBytes(Path.Combine(src, "big.bin"), big);
+    Directory.CreateDirectory(Path.Combine(src, "empty"));
+    var locked = Path.Combine(src, "readonly-hidden.txt");
+    File.WriteAllText(locked, "attributes");
+    File.SetAttributes(locked, FileAttributes.ReadOnly | FileAttributes.Hidden);
+    var deep = Path.Combine(src, string.Join('\\', Enumerable.Repeat(new string('x', 50), 6)));
+    Directory.CreateDirectory(deep);
+    File.WriteAllText(Path.Combine(deep, "long-path.txt"), "beyond MAX_PATH");
+    File.SetLastWriteTimeUtc(Path.Combine(src, "big.bin"), new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+    Directory.SetLastWriteTimeUtc(Path.Combine(src, "dir1"), new DateTime(2019, 5, 6, 7, 8, 9, DateTimeKind.Utc));
+    return src;
+}
+
+bool SameTree(string a, string b)
+{
+    var left = Directory.EnumerateFileSystemEntries(a, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(a, p)).Order(StringComparer.OrdinalIgnoreCase).ToList();
+    var right = Directory.EnumerateFileSystemEntries(b, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(b, p)).Order(StringComparer.OrdinalIgnoreCase).ToList();
+    if (!left.SequenceEqual(right, StringComparer.OrdinalIgnoreCase))
+        return false;
+    return left.Where(r => File.Exists(Path.Combine(a, r)))
+        .All(r => File.ReadAllBytes(Path.Combine(a, r)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(b, r))));
+}
+
+async Task<CopyResult> Run(CopyRequest request, CopyOptions? options = null, Func<ConflictInfo, CancellationToken, Task<ConflictResolution>>? resolver = null)
+{
+    options ??= new CopyOptions();
+    options.Tuning ??= smallLargeThreshold;
+    var job = new CopyJob(request, options) { ConflictResolver = resolver };
+    return await job.RunAsync();
+}
+
+Reset(root);
+if (otherRoot is not null)
+    Reset(otherRoot);
+
+try
+{
+    // Copy a tree
+    var src = BuildTree(root);
+    var dst = Path.Combine(root, "dst");
+    var fileCount = Directory.EnumerateFiles(src, "*", SearchOption.AllDirectories).Count();
+    var result = await Run(new CopyRequest([src], dst, CopyMode.Copy));
+    Check(result.State == JobState.Completed && result.Failures.Count == 0, $"copy completes without failures ({result.Failures.FirstOrDefault()?.Message})");
+    Check(result.FilesCopied == fileCount, $"copied {result.FilesCopied} of {fileCount} files");
+    Check(SameTree(src, Path.Combine(dst, "tree")), "copied tree is byte-identical, including empty folder and >260-char path");
+    Check(File.GetLastWriteTimeUtc(Path.Combine(dst, "tree", "big.bin")) == new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc), "file modified time preserved");
+    Check(Directory.GetLastWriteTimeUtc(Path.Combine(dst, "tree", "dir1")) == new DateTime(2019, 5, 6, 7, 8, 9, DateTimeKind.Utc), "folder modified time preserved");
+    Check(File.GetAttributes(Path.Combine(dst, "tree", "readonly-hidden.txt")).HasFlag(FileAttributes.ReadOnly | FileAttributes.Hidden), "file attributes preserved");
+    Console.WriteLine($"     info: file creation time after CopyFile2: source {File.GetCreationTimeUtc(Path.Combine(src, "big.bin")):O}, copy {File.GetCreationTimeUtc(Path.Combine(dst, "tree", "big.bin")):O}");
+
+    // Conflicts
+    result = await Run(new CopyRequest([src], dst, CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Skip });
+    Check(result.FilesSkipped == fileCount && result.FilesCopied == 0, $"skip policy skips all {fileCount} existing files");
+
+    File.WriteAllText(Path.Combine(dst, "tree", "dir0", "sub0", "file0.bin"), "changed");
+    result = await Run(new CopyRequest([src], dst, CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Overwrite });
+    Check(result.FilesCopied == fileCount && result.Failures.Count == 0, $"overwrite policy replaces all, including the read-only hidden target ({result.Failures.FirstOrDefault()?.Message})");
+    Check(SameTree(src, Path.Combine(dst, "tree")), "tree identical after overwrite");
+
+    File.SetLastWriteTimeUtc(Path.Combine(src, "dir2", "sub2", "file3.bin"), DateTime.UtcNow.AddMinutes(5));
+    result = await Run(new CopyRequest([src], dst, CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.OverwriteIfNewer });
+    Check(result.FilesCopied == 1 && result.FilesSkipped == fileCount - 1, $"newer policy copies only the newer file ({result.FilesCopied} copied)");
+
+    var asked = 0;
+    result = await Run(new CopyRequest([Path.Combine(src, "dir3")], Path.Combine(dst, "tree"), CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Ask },
+        (_, _) => { Interlocked.Increment(ref asked); return Task.FromResult(new ConflictResolution(ConflictAction.KeepBoth, ApplyToAll: true)); });
+    Check(asked == 1, $"ask with apply-to-all asks once (asked {asked})");
+    Check(File.Exists(Path.Combine(dst, "tree", "dir3", "sub3", "file0 (2).bin")), "keep both writes 'file0 (2).bin'");
+
+    // Paste into the same folder makes a numbered copy
+    result = await Run(new CopyRequest([Path.Combine(src, "big.bin")], src, CopyMode.Copy));
+    Check(File.Exists(Path.Combine(src, "big (2).bin")), "copy into its own folder creates 'big (2).bin'");
+    File.Delete(Path.Combine(src, "big (2).bin"));
+
+    // Folder into itself
+    result = await Run(new CopyRequest([src], Path.Combine(src, "dir0"), CopyMode.Copy));
+    Check(result.Failures.Count == 1 && result.FilesCopied == 0, "copying a folder into itself is refused");
+
+    // Verify
+    var verified = Path.Combine(root, "verified");
+    result = await Run(new CopyRequest([src], verified, CopyMode.Copy), new CopyOptions { Verify = true });
+    Check(result.FilesVerified == fileCount && result.Failures.Count == 0, $"verify checks every file ({result.FilesVerified}/{fileCount})");
+
+    // Locked source: failure is recorded, the rest is copied
+    var lockedDst = Path.Combine(root, "locked-dst");
+    using (File.Open(Path.Combine(src, "dir4", "sub4", "file1.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        result = await Run(new CopyRequest([src], lockedDst, CopyMode.Copy), new CopyOptions { RetryDelay = TimeSpan.FromMilliseconds(50) });
+    }
+    Check(result.Failures.Count == 1 && result.FilesCopied == fileCount - 1, $"locked file fails alone: {result.Failures.FirstOrDefault()?.Message}");
+
+    // Same-volume move: one rename
+    var moveSrc = Path.Combine(root, "move-src");
+    Directory.CreateDirectory(moveSrc);
+    File.Copy(Path.Combine(src, "big.bin"), Path.Combine(moveSrc, "moved.bin"));
+    Directory.CreateDirectory(Path.Combine(moveSrc, "folder", "inner"));
+    File.WriteAllText(Path.Combine(moveSrc, "folder", "inner", "a.txt"), "a");
+    var moveDst = Path.Combine(root, "move-dst");
+    Directory.CreateDirectory(moveDst);
+    result = await Run(new CopyRequest([Path.Combine(moveSrc, "moved.bin"), Path.Combine(moveSrc, "folder")], moveDst, CopyMode.Move));
+    Check(result.FilesCopied == 2 && !File.Exists(Path.Combine(moveSrc, "moved.bin")) && File.Exists(Path.Combine(moveDst, "folder", "inner", "a.txt")),
+        "same-volume move renames the file and the folder");
+
+    // Same-volume move into an existing folder merges
+    Directory.CreateDirectory(Path.Combine(moveSrc, "folder", "inner"));
+    File.WriteAllText(Path.Combine(moveSrc, "folder", "inner", "b.txt"), "b");
+    result = await Run(new CopyRequest([Path.Combine(moveSrc, "folder")], moveDst, CopyMode.Move));
+    Check(File.Exists(Path.Combine(moveDst, "folder", "inner", "a.txt")) && File.Exists(Path.Combine(moveDst, "folder", "inner", "b.txt")) && !Directory.Exists(Path.Combine(moveSrc, "folder")),
+        "same-volume move merges into an existing folder and removes the emptied source");
+
+    // Pause and resume
+    var pauseJob = new CopyJob(new CopyRequest([src], Path.Combine(root, "paused"), CopyMode.Copy), new CopyOptions { Tuning = smallLargeThreshold });
+    pauseJob.Pause();
+    var pausedRun = pauseJob.RunAsync();
+    await Task.Delay(500);
+    var whilePaused = pauseJob.Progress.Snapshot();
+    Check(whilePaused.FilesDone == 0 && whilePaused.State == JobState.Paused, $"paused job copies nothing (state {whilePaused.State}, {whilePaused.FilesDone} done)");
+    pauseJob.Resume();
+    result = await pausedRun;
+    Check(result.State == JobState.Completed && result.FilesCopied == fileCount, "resumed job completes");
+
+    // Cancel
+    using var cancel = new CancellationTokenSource();
+    var cancelJob = new CopyJob(new CopyRequest([src], Path.Combine(root, "cancelled"), CopyMode.Copy), new CopyOptions { Tuning = smallLargeThreshold });
+    cancelJob.Pause();
+    var cancelRun = cancelJob.RunAsync(cancel.Token);
+    await Task.Delay(200);
+    cancel.Cancel();
+    result = await cancelRun;
+    Check(result.State == JobState.Cancelled, $"cancelled job reports Cancelled ({result.State})");
+
+    // Hand-off protocol and server
+    var sent = new HandoffRequest(CopyMode.Move, @"D:\Ziel mit Ümlaut", [@"C:\a.txt", @"C:\Ordner\b", new string('x', 300)]);
+    var parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(sent).AsSpan(4));
+    Check(parsed.Mode == sent.Mode && parsed.Destination == sent.Destination && parsed.Sources.SequenceEqual(sent.Sources), "hand-off message round-trips");
+    HandoffRequest? received = null;
+    await using (var server = HandoffServer.TryStart(r => { received = r; return true; }))
+    {
+        Check(server is not null, $"hand-off server starts on {HandoffProtocol.PipeName}");
+        Check(HandoffServer.TryStart(_ => true) is null, "a second server is refused (single instance)");
+        var ack = await HandoffProtocol.SendAsync(sent, TimeSpan.FromSeconds(5));
+        Check(ack && received is not null && received.Sources.SequenceEqual(sent.Sources), "server receives the request and acknowledges it");
+        using (var junk = new System.IO.Pipes.NamedPipeClientStream(".", HandoffProtocol.PipeName, System.IO.Pipes.PipeDirection.InOut))
+        {
+            await junk.ConnectAsync(2000);
+            await junk.WriteAsync(new byte[] { 40, 0, 0, 0, 1, 2, 3 });
+        }
+        Check(await HandoffProtocol.SendAsync(sent, TimeSpan.FromSeconds(8)), "server keeps working after a malformed client");
+    }
+
+    // Queue: two jobs on the same disk run one after the other
+    var queue = new JobQueue();
+    var first = queue.Enqueue(new CopyRequest([src], Path.Combine(root, "q1"), CopyMode.Copy), new CopyOptions { Tuning = smallLargeThreshold });
+    var second = queue.Enqueue(new CopyRequest([src], Path.Combine(root, "q2"), CopyMode.Copy), new CopyOptions { Tuning = smallLargeThreshold });
+    Check(!first.IsWaiting && second.IsWaiting, "second job on the same disk waits");
+    await first.Completion!;
+    for (var i = 0; i < 100 && (second.Completion is null || !second.IsFinished); i++)
+        await Task.Delay(100);
+    Check(second.Result?.State == JobState.Completed && second.Result.FilesCopied == fileCount, "waiting job runs after the first one finishes");
+
+    // Cross-volume move: copy, verify, delete source
+    if (otherRoot is not null)
+    {
+        var crossSrc = Path.Combine(root, "cross-src");
+        CopyDirectory(src, crossSrc);
+        var crossCount = Directory.EnumerateFiles(crossSrc, "*", SearchOption.AllDirectories).Count();
+        result = await Run(new CopyRequest([crossSrc], otherRoot, CopyMode.Move));
+        Check(result.Failures.Count == 0 && result.FilesCopied == crossCount && result.FilesVerified == crossCount, $"cross-volume move copies and verifies {result.FilesVerified}/{crossCount} ({result.Failures.FirstOrDefault()?.Message})");
+        Check(!Directory.Exists(crossSrc), "cross-volume move removes the source tree");
+        Check(SameTree(src, Path.Combine(otherRoot, "cross-src")), "moved tree is identical");
+    }
+    else
+    {
+        Console.WriteLine("skip cross-volume move (pass --second-volume <folder on another drive>)");
+    }
+}
+finally
+{
+    Reset(root);
+    Directory.Delete(root);
+    if (otherRoot is not null)
+    {
+        Reset(otherRoot);
+        Directory.Delete(otherRoot);
+    }
+}
+
+Console.WriteLine(failures == 0 ? "All smoke tests passed." : $"{failures} smoke test(s) FAILED.");
+return failures == 0 ? 0 : 1;
+
+static void CopyDirectory(string from, string to)
+{
+    foreach (var dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))
+        Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
+    Directory.CreateDirectory(to);
+    foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file)));
+}

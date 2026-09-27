@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="NaxCopy.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:NaxCopy"
+    Title="Nax-Copy">
+
+    <Grid x:Name="RootGrid" Loaded="RootGrid_Loaded">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="AppTitleBar" Height="40" Padding="14,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image Source="Assets/AppIcon-256.png" Width="18" Height="18" />
+                <TextBlock Text="Nax-Copy" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <ListView x:Name="JobList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" Padding="8,4,8,8">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,0,8" />
+                    <!-- Cards aren't selectable; only their buttons take focus. -->
+                    <Setter Property="IsTabStop" Value="False" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:JobViewModel">
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="14,12">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind Title, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                                           TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind StateText, Mode=OneWay}" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" />
+                            </Grid>
+                            <ProgressBar Value="{x:Bind Percent, Mode=OneWay}" Maximum="100"
+                                         IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
+                                         ShowPaused="{x:Bind IsPaused, Mode=OneWay}"
+                                         ShowError="{x:Bind HasFailures, Mode=OneWay}" />
+                            <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock Text="{x:Bind CurrentFile, Mode=OneWay}" Style="{StaticResource MutedTextStyle}"
+                                       TextTrimming="CharacterEllipsis" Visibility="{x:Bind ShowCurrentFile, Mode=OneWay}" />
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
+                                <Button Content="{x:Bind PauseText, Mode=OneWay}" Visibility="{x:Bind CanPause, Mode=OneWay}" Click="Pause_Click" />
+                                <Button x:Uid="StartNowButton" Content="Start now" Visibility="{x:Bind CanStartNow, Mode=OneWay}" Click="StartNow_Click" />
+                                <Button x:Uid="CancelJobButton" Content="Cancel" Visibility="{x:Bind CanCancel, Mode=OneWay}" Click="Cancel_Click" />
+                                <Button x:Uid="ShowErrorsButton" Content="Show errors" Visibility="{x:Bind HasFailures, Mode=OneWay}" Click="ShowErrors_Click" />
+                                <Button x:Uid="RetryButton" Content="Retry failed" Visibility="{x:Bind CanRetry, Mode=OneWay}" Click="Retry_Click" />
+                                <Button x:Uid="OpenTargetButton" Content="Open destination" Visibility="{x:Bind IsFinished, Mode=OneWay}" Click="OpenTarget_Click" />
+                                <Button x:Uid="RemoveJobButton" Content="Remove" Visibility="{x:Bind IsFinished, Mode=OneWay}" Click="Remove_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <StackPanel x:Name="EmptyPanel" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Spacing="8" Padding="24">
+            <TextBlock x:Uid="EmptyTitle" Text="No copy jobs" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+            <TextBlock x:Name="EmptyBody" TextWrapping="Wrap" TextAlignment="Center" Style="{StaticResource MutedTextStyle}" />
+        </StackPanel>
+
+        <Grid Grid.Row="2" Padding="16,8,12,12" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="SummaryText" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="ClearFinishedButton" x:Uid="ClearFinishedButton" Grid.Column="1" Content="Clear finished" Click="ClearFinished_Click" />
+            <Button x:Uid="SettingsButton" Grid.Column="2" Content="Settings" Click="Settings_Click" />
+        </Grid>
+    </Grid>
+</Window>

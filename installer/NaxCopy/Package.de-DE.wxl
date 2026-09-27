@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization
+    xmlns="http://wixtoolset.org/schemas/v4/wxl"
+    Culture="de-DE"
+    Codepage="Windows-1252"
+    SummaryInformationCodepage="Windows-1252">
+  <String Id="ProductLanguage" Value="1031" />
+  <String Id="DowngradeError" Value="Eine neuere Version von Nax-Copy ist bereits installiert." />
+  <String Id="MainFeatureTitle" Value="Nax-Copy" />
+  <String Id="ShortcutDescription" Value="Kopieraufträge und Einstellungen" />
+  <String Id="ArpComments" Value="Übernimmt Kopieren, Einfügen und Ziehen im Explorer und kopiert viele kleine Dateien schnell." />
+</WixLocalization>
