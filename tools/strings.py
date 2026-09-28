@@ -19,6 +19,27 @@ S = {
     "ClearFinishedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip": ("Removes all finished jobs from the list. The copied files stay.", "Nimmt alle erledigten Aufträge aus der Liste. Die kopierten Dateien bleiben erhalten."),
     "SettingsButton.Content": ("Settings", "Einstellungen"),
 
+    "NewJobButton.Content": ("New job…", "Neuer Auftrag…"),
+    "EmptyNewJobButton.Content": ("New job…", "Neuer Auftrag…"),
+
+    # ---- new job dialog (x:Uid + code)
+    "NewJobDialog.Title": ("New job", "Neuer Auftrag"),
+    "NewJobDialog.PrimaryButtonText": ("Start", "Starten"),
+    "NewJobDialog.CloseButtonText": ("Cancel", "Abbrechen"),
+    "NewJobSources.Text": ("What", "Was"),
+    "NewJobSourcesEmpty.Text": ("Add files or folders, or drag them here from Explorer.", "Dateien oder Ordner hinzufügen, oder aus dem Explorer hierher ziehen."),
+    "NewJobAddFiles.Content": ("Add files…", "Dateien hinzufügen…"),
+    "NewJobAddFolder.Content": ("Add folder…", "Ordner hinzufügen…"),
+    "NewJobRemove.Content": ("Remove from list", "Aus Liste entfernen"),
+    "NewJobDestination.Text": ("Where to", "Wohin"),
+    "NewJobDestinationBox.PlaceholderText": ("Destination folder, e.g. D:\\Backup", "Zielordner, z. B. D:\\Sicherung"),
+    "NewJobBrowse.Content": ("Browse…", "Durchsuchen…"),
+    "NewJobDestinationNotFull": ("Enter a full path, e.g. D:\\Backup.", "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung."),
+    "NewJobDestinationIsFile": ("That is a file, not a folder.", "Das ist eine Datei, kein Ordner."),
+    "NewJobModeCopy": ("Copy", "Kopieren"),
+    "NewJobModeMove": ("Move", "Verschieben"),
+    "NewJobDropCaption": ("Add to job", "Zum Auftrag hinzufügen"),
+
     # ---- job cards (code)
     "TitleCopyCount": ("Copy {0} files ({1}) to {2}", "{0} Dateien ({1}) nach {2} kopieren"),
     "TitleCopyCountOne": ("Copy {0} file ({1}) to {2}", "{0} Datei ({1}) nach {2} kopieren"),

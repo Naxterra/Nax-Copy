@@ -87,7 +87,7 @@ public partial class App : Application
         return true;
     }
 
-    private static void Enqueue(HandoffRequest request)
+    internal static void Enqueue(HandoffRequest request)
     {
         Window?.ShowAndActivate();
         var copyRequest = new CopyRequest(request.Sources, request.Destination, request.Mode);

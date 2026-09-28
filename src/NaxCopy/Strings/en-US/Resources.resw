@@ -28,11 +28,29 @@
   <data name="DoneVerified" xml:space="preserve"><value>{0} verified</value></data>
   <data name="EmptyIntegrationOff" xml:space="preserve"><value>The Explorer takeover is switched off in Settings, so Explorer copies as usual.</value></data>
   <data name="EmptyIntegrationOn" xml:space="preserve"><value>Copy, cut, paste and drag files in Explorer as usual — Nax-Copy takes over and the job shows up here. Moves within one drive stay with Explorer, because they are instant.</value></data>
+  <data name="EmptyNewJobButton.Content" xml:space="preserve"><value>New job…</value></data>
   <data name="EmptyNoIntegration" xml:space="preserve"><value>The Explorer integration is not installed. Reinstall Nax-Copy to have it take over copy and paste.</value></data>
   <data name="EmptyTitle.Text" xml:space="preserve"><value>No copy jobs</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Copy list</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
+  <data name="NewJobAddFiles.Content" xml:space="preserve"><value>Add files…</value></data>
+  <data name="NewJobAddFolder.Content" xml:space="preserve"><value>Add folder…</value></data>
+  <data name="NewJobBrowse.Content" xml:space="preserve"><value>Browse…</value></data>
+  <data name="NewJobButton.Content" xml:space="preserve"><value>New job…</value></data>
+  <data name="NewJobDestination.Text" xml:space="preserve"><value>Where to</value></data>
+  <data name="NewJobDestinationBox.PlaceholderText" xml:space="preserve"><value>Destination folder, e.g. D:\Backup</value></data>
+  <data name="NewJobDestinationIsFile" xml:space="preserve"><value>That is a file, not a folder.</value></data>
+  <data name="NewJobDestinationNotFull" xml:space="preserve"><value>Enter a full path, e.g. D:\Backup.</value></data>
+  <data name="NewJobDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="NewJobDialog.PrimaryButtonText" xml:space="preserve"><value>Start</value></data>
+  <data name="NewJobDialog.Title" xml:space="preserve"><value>New job</value></data>
+  <data name="NewJobDropCaption" xml:space="preserve"><value>Add to job</value></data>
+  <data name="NewJobModeCopy" xml:space="preserve"><value>Copy</value></data>
+  <data name="NewJobModeMove" xml:space="preserve"><value>Move</value></data>
+  <data name="NewJobRemove.Content" xml:space="preserve"><value>Remove from list</value></data>
+  <data name="NewJobSources.Text" xml:space="preserve"><value>What</value></data>
+  <data name="NewJobSourcesEmpty.Text" xml:space="preserve"><value>Add files or folders, or drag them here from Explorer.</value></data>
   <data name="OpenTargetButton.Content" xml:space="preserve"><value>Open destination</value></data>
   <data name="Pause" xml:space="preserve"><value>Pause</value></data>
   <data name="PolicyAsk" xml:space="preserve"><value>Ask</value></data>

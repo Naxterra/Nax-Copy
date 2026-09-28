@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2 — 2026-09-28
+
+- Fixed: closing the window crashed the app (0.1.1). A layout pass after the window closed touched the closed
+  window; the copies themselves were already done.
+- New job from inside the app: "Neuer Auftrag…" opens a dialog with file and folder pickers (or drag files into
+  it), a destination folder (the last one is offered again) and copy or move.
+- With no jobs, the footer shows only "Einstellungen"; the empty window has the "Neuer Auftrag…" button.
+
 ## 0.1.1 — 2026-09-28
 
 - One installer instead of two: the setup shows German on German Windows and English elsewhere.

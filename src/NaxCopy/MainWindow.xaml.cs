@@ -35,15 +35,31 @@ public sealed partial class MainWindow : Window
 
         JobList.ItemsSource = _jobs;
         // After every layout pass: refit when the content height changed (a job added, a card losing its file line).
-        RootGrid.LayoutUpdated += (_, _) => FitToContent();
+        RootGrid.LayoutUpdated += OnLayoutUpdated;
         _jobs.CollectionChanged += (_, _) => UpdateSummary();
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(250);
         _timer.Tick += (_, _) => RefreshRunning();
         App.Queue.JobChanged += job => DispatcherQueue.TryEnqueue(() => OnJobChanged(job));
         AppWindow.Closing += OnClosing;
+        Closed += OnClosed;
         UpdateSummary();
     }
+
+    /// <summary>
+    /// Set once the window is closed. Layout passes, timer ticks and queue events can still arrive afterwards;
+    /// touching the window then throws RO_E_CLOSED and takes the process down (seen in 0.1.1 on every close).
+    /// </summary>
+    private bool _closed;
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        _closed = true;
+        RootGrid.LayoutUpdated -= OnLayoutUpdated;
+        _timer.Stop();
+    }
+
+    private void OnLayoutUpdated(object? sender, object e) => FitToContent();
 
     public bool IsShown { get; private set; }
 
@@ -78,7 +94,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void FitToContent()
     {
-        if (_dialogs > 0 || Content?.XamlRoot is null || AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
+        if (_closed || _dialogs > 0 || Content?.XamlRoot is null || AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
             return;
 
         // DesiredSize comes from the last layout pass; the ScrollViewer measures the cards with unlimited height,
@@ -128,6 +144,8 @@ public sealed partial class MainWindow : Window
 
     private void OnJobChanged(QueuedJob job)
     {
+        if (_closed)
+            return;
         var row = _jobs.FirstOrDefault(r => r.Job == job);
         if (row is null)
         {
@@ -144,6 +162,8 @@ public sealed partial class MainWindow : Window
 
     private void RefreshRunning()
     {
+        if (_closed)
+            return;
         foreach (var row in _jobs.Where(static r => !r.IsFinished))
             row.Refresh();
         UpdateSummary();
@@ -154,6 +174,8 @@ public sealed partial class MainWindow : Window
     private void UpdateSummary()
     {
         EmptyPanel.Visibility = _jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // With no jobs the empty panel has its own "new job" button; the footer keeps only Settings.
+        NewJobButton.Visibility = ClearFinishedButton.Visibility = _jobs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyBody.Text = !SettingsStore.ExplorerHandlerInstalled ? L.Get("EmptyNoIntegration")
             : !SettingsStore.ExplorerIntegration ? L.Get("EmptyIntegrationOff")
             : L.Get("EmptyIntegrationOn");
@@ -179,7 +201,7 @@ public sealed partial class MainWindow : Window
         if (!App.Settings.CloseWhenDone || !CleanlyDone())
             return;
         await Task.Delay(1500);
-        if (version == _autoCloseVersion && CleanlyDone() && App.DialogGate.CurrentCount == 1)
+        if (!_closed && version == _autoCloseVersion && CleanlyDone() && App.DialogGate.CurrentCount == 1)
             Close();
     }
 
@@ -292,6 +314,22 @@ public sealed partial class MainWindow : Window
                 package.SetText(string.Join(Environment.NewLine, failures.Select(static f => $"{f.Source}\t{f.Target}\t{f.Message}")));
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
             }
+        }
+        finally
+        {
+            App.DialogGate.Release();
+        }
+    }
+
+    private async void NewJob_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new NewJobDialog();
+        await App.DialogGate.WaitAsync();
+        try
+        {
+            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || dialog.Request is not { } request)
+                return;
+            App.Enqueue(request);
         }
         finally
         {

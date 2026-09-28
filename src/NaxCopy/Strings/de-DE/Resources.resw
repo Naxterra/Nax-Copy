@@ -28,11 +28,29 @@
   <data name="DoneVerified" xml:space="preserve"><value>{0} geprüft</value></data>
   <data name="EmptyIntegrationOff" xml:space="preserve"><value>Die Übernahme im Explorer ist in den Einstellungen ausgeschaltet; der Explorer kopiert wie gewohnt.</value></data>
   <data name="EmptyIntegrationOn" xml:space="preserve"><value>Kopieren, Ausschneiden, Einfügen und Ziehen im Explorer wie gewohnt — Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks bleibt beim Explorer, weil es sofort geht.</value></data>
+  <data name="EmptyNewJobButton.Content" xml:space="preserve"><value>Neuer Auftrag…</value></data>
   <data name="EmptyNoIntegration" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert. Installieren Sie Nax-Copy neu, damit es Kopieren und Einfügen übernimmt.</value></data>
   <data name="EmptyTitle.Text" xml:space="preserve"><value>Keine Kopieraufträge</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Liste kopieren</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
+  <data name="NewJobAddFiles.Content" xml:space="preserve"><value>Dateien hinzufügen…</value></data>
+  <data name="NewJobAddFolder.Content" xml:space="preserve"><value>Ordner hinzufügen…</value></data>
+  <data name="NewJobBrowse.Content" xml:space="preserve"><value>Durchsuchen…</value></data>
+  <data name="NewJobButton.Content" xml:space="preserve"><value>Neuer Auftrag…</value></data>
+  <data name="NewJobDestination.Text" xml:space="preserve"><value>Wohin</value></data>
+  <data name="NewJobDestinationBox.PlaceholderText" xml:space="preserve"><value>Zielordner, z. B. D:\Sicherung</value></data>
+  <data name="NewJobDestinationIsFile" xml:space="preserve"><value>Das ist eine Datei, kein Ordner.</value></data>
+  <data name="NewJobDestinationNotFull" xml:space="preserve"><value>Bitte einen vollständigen Pfad angeben, z. B. D:\Sicherung.</value></data>
+  <data name="NewJobDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="NewJobDialog.PrimaryButtonText" xml:space="preserve"><value>Starten</value></data>
+  <data name="NewJobDialog.Title" xml:space="preserve"><value>Neuer Auftrag</value></data>
+  <data name="NewJobDropCaption" xml:space="preserve"><value>Zum Auftrag hinzufügen</value></data>
+  <data name="NewJobModeCopy" xml:space="preserve"><value>Kopieren</value></data>
+  <data name="NewJobModeMove" xml:space="preserve"><value>Verschieben</value></data>
+  <data name="NewJobRemove.Content" xml:space="preserve"><value>Aus Liste entfernen</value></data>
+  <data name="NewJobSources.Text" xml:space="preserve"><value>Was</value></data>
+  <data name="NewJobSourcesEmpty.Text" xml:space="preserve"><value>Dateien oder Ordner hinzufügen, oder aus dem Explorer hierher ziehen.</value></data>
   <data name="OpenTargetButton.Content" xml:space="preserve"><value>Ziel öffnen</value></data>
   <data name="Pause" xml:space="preserve"><value>Pausieren</value></data>
   <data name="PolicyAsk" xml:space="preserve"><value>Fragen</value></data>

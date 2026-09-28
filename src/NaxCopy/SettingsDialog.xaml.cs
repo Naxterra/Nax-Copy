@@ -40,6 +40,7 @@ public sealed partial class SettingsDialog : ContentDialog
             Verify = VerifySwitch.IsOn,
             QueuePerDisk = QueueSwitch.IsOn,
             CloseWhenDone = CloseSwitch.IsOn,
+            LastDestination = App.Settings.LastDestination,
         };
         try
         {
