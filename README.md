@@ -12,7 +12,7 @@ drag-and-drop in Explorer. Personal project, Windows 11 x64.
 | `src/NaxCopy.Cli` — `nxcopy.exe` | Working: `copy`, `move`, `media`, `serve` |
 | `shellext/handler` — Explorer handler (`NaxCopyShell.dll`, C++) | Working; verified in explorer.exe for Ctrl+C/V, Ctrl+X/V, left and right drag |
 | `shellext/probe` — logging-only test handler | Test tool used to prove the mechanism |
-| `installer/NaxCopy` — WiX MSI en-US + de-DE | Built; German MSI installed on the dev PC |
+| `installer/NaxCopy` — WiX MSI | One MSI; setup UI in English, German on German Windows (embedded language transform, `tools/Merge-LanguageMsi.ps1`) |
 
 Not built yet: starting a job from inside the app (file pickers), speed limit, job history, HDD read-side tuning.
 
@@ -77,7 +77,7 @@ drive (copy → Nax-Copy), right drag (menu shows the Nax-Copy items).
 ```
 dotnet build NaxCopy.slnx -c Debug
 dotnet run --project tests/NaxCopy.Core.SmokeTests -- --second-volume D:\Data
-pwsh tools/Build-NaxCopy.ps1 [-Version x.y.z]          # tests, publish, DLL, both MSIs -> artifacts\installer
+pwsh tools/Build-NaxCopy.ps1 [-Version x.y.z]          # tests, publish, DLL, the MSI -> artifacts\installer
 pwsh tools/Build-ShellExt.ps1 -Name handler -OutputName NaxCopyShell   # needs VS Build Tools (C++ workload)
 pwsh tools/Register-Shell.ps1 -AppPath <NaxCopy.exe>   # dev: register the DLL for the current user (overrides the installed one)
 pwsh tools/Register-Shell.ps1 -Unregister
@@ -89,7 +89,7 @@ pwsh tools/Make-Icon.ps1                               # app icon and installer 
 ## Release
 
 `.github/workflows/release.yml` builds on every push to `main` (workflow artifact) and, when a GitHub release is
-published, attaches both MSIs, a portable zip (app + CLI, no Explorer takeover) and `SHA256SUMS.txt` to it.
+published, attaches the MSI, a portable zip (app + CLI, no Explorer takeover) and `SHA256SUMS.txt` to it.
 
 1. Bump the version in `src/NaxCopy/NaxCopy.csproj`, `src/NaxCopy.Cli/NaxCopy.Cli.csproj`,
    `installer/NaxCopy/NaxCopy.Installer.wixproj`, `tools/Build-NaxCopy.ps1` and the fallback in `.github/workflows/release.yml`.

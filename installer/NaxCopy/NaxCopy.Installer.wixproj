@@ -8,7 +8,10 @@
     <OutputName>NaxCopy-Setup-x64</OutputName>
     <OutputPath>$(MSBuildProjectDirectory)\..\..\artifacts\installer\</OutputPath>
     <NaxCopyVersion Condition="'$(NaxCopyVersion)' == ''">0.1.0</NaxCopyVersion>
-    <DefineConstants>ProductVersion=$(NaxCopyVersion)</DefineConstants>
+    <!-- One ProductCode for all cultures of a build: tools\Merge-LanguageMsi.ps1 turns the German MSI into a
+         language transform of the English one, and a transform must not change the ProductCode. -->
+    <NaxCopyProductCode Condition="'$(NaxCopyProductCode)' == ''">$([System.Guid]::NewGuid().ToString('B').ToUpperInvariant())</NaxCopyProductCode>
+    <DefineConstants>ProductVersion=$(NaxCopyVersion);ProductCode=$(NaxCopyProductCode)</DefineConstants>
     <DefaultCompressionLevel>high</DefaultCompressionLevel>
     <SuppressIces>ICE03;ICE61</SuppressIces>
   </PropertyGroup>

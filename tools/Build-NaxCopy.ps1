@@ -5,8 +5,7 @@
 .DESCRIPTION
     Outputs:
       artifacts\win-x64\                                  NaxCopy.exe, nxcopy.exe (CLI), NaxCopyShell.dll, runtime
-      artifacts\installer\NaxCopy-Setup-x64.msi          English installer
-      artifacts\installer\NaxCopy-Setup-x64-de-DE.msi    German installer
+      artifacts\installer\NaxCopy-Setup-x64.msi          the installer; setup UI in English, or German on German Windows
     Needs the .NET 11 SDK and Visual Studio Build Tools with the C++ workload (for the Explorer DLL).
 #>
 [CmdletBinding()]
@@ -59,16 +58,19 @@ try {
     if ($appHost.OriginalFilename -ne 'NaxCopy.dll') { throw "NaxCopy.exe in $publishDirectory is not the app ($($appHost.OriginalFilename))." }
 
     Reset-Directory $installerDirectory
-    & dotnet build $installerProject -c Release -p:NaxCopyVersion=$Version
+    $productCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
+    & dotnet build $installerProject -c Release -p:NaxCopyVersion=$Version -p:NaxCopyProductCode=$productCode
     if ($LASTEXITCODE -ne 0) { throw 'MSI build failed.' }
 
     $english = Join-Path $installerDirectory 'en-US\NaxCopy-Setup-x64.msi'
     $german = Join-Path $installerDirectory 'de-DE\NaxCopy-Setup-x64.msi'
     if (-not (Test-Path $english) -or -not (Test-Path $german)) { throw "English and German MSIs were not both built under $installerDirectory." }
-    Copy-Item $english (Join-Path $installerDirectory 'NaxCopy-Setup-x64.msi') -Force
-    Copy-Item $german (Join-Path $installerDirectory 'NaxCopy-Setup-x64-de-DE.msi') -Force
-    Write-Host "English installer: $(Join-Path $installerDirectory 'NaxCopy-Setup-x64.msi')"
-    Write-Host "German installer:  $(Join-Path $installerDirectory 'NaxCopy-Setup-x64-de-DE.msi')"
+
+    # One MSI: English base with the German UI embedded as a language transform (applied automatically on German Windows).
+    $single = Join-Path $installerDirectory 'NaxCopy-Setup-x64.msi'
+    & (Join-Path $PSScriptRoot 'Merge-LanguageMsi.ps1') -Base $english -Languages @{ 1031 = $german } -Output $single
+    Remove-Item (Join-Path $installerDirectory 'en-US'), (Join-Path $installerDirectory 'de-DE') -Recurse -Force
+    Write-Host "Installer: $single"
 } finally {
     Pop-Location
 }

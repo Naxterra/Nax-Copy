@@ -6,6 +6,7 @@
       Name="Nax-Copy"
       Manufacturer="Naxterra"
       Version="$(ProductVersion)"
+      ProductCode="$(ProductCode)"
       UpgradeCode="{BBFD0DE4-9E5B-4CAB-A895-494D913E341B}"
       Scope="perMachine"
       Language="!(loc.ProductLanguage)"

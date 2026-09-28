@@ -38,8 +38,8 @@ jobs:
           }
           "NAXCOPY_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      # Smoke tests, app + CLI publish, Explorer DLL (the runner's Visual Studio has the C++ tools), both MSIs.
-      - name: Build, test, publish, and create MSIs
+      # Smoke tests, app + CLI publish, Explorer DLL (the runner's Visual Studio has the C++ tools), one MSI with English and German UI.
+      - name: Build, test, publish, and create MSI
         shell: pwsh
         run: pwsh -NoProfile -File tools/Build-NaxCopy.ps1 -Version $env:NAXCOPY_VERSION
 
@@ -51,7 +51,6 @@ jobs:
           Compress-Archive -Path 'artifacts/win-x64/*' -DestinationPath $zip -CompressionLevel Optimal -Force
           $assets = @(
             'artifacts/installer/NaxCopy-Setup-x64.msi',
-            'artifacts/installer/NaxCopy-Setup-x64-de-DE.msi',
             $zip
           )
           $assets | ForEach-Object {
@@ -66,7 +65,6 @@ jobs:
           if-no-files-found: error
           path: |
             artifacts/installer/NaxCopy-Setup-x64.msi
-            artifacts/installer/NaxCopy-Setup-x64-de-DE.msi
             artifacts/NaxCopy-*-win-x64-portable.zip
             artifacts/SHA256SUMS.txt
 
@@ -78,6 +76,5 @@ jobs:
         run: |
           gh release upload '${{ github.event.release.tag_name }}' --clobber `
             'artifacts/installer/NaxCopy-Setup-x64.msi' `
-            'artifacts/installer/NaxCopy-Setup-x64-de-DE.msi' `
             "artifacts/NaxCopy-$env:NAXCOPY_VERSION-win-x64-portable.zip" `
             'artifacts/SHA256SUMS.txt'
