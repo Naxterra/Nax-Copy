@@ -86,6 +86,17 @@ python tools/strings.py                                # regenerates Strings/*/R
 pwsh tools/Make-Icon.ps1                               # app icon and installer images
 ```
 
+## Release
+
+`.github/workflows/release.yml` builds on every push to `main` (workflow artifact) and, when a GitHub release is
+published, attaches both MSIs, a portable zip (app + CLI, no Explorer takeover) and `SHA256SUMS.txt` to it.
+
+1. Bump the version in `src/NaxCopy/NaxCopy.csproj`, `src/NaxCopy.Cli/NaxCopy.Cli.csproj`,
+   `installer/NaxCopy/NaxCopy.Installer.wixproj`, `tools/Build-NaxCopy.ps1` and the fallback in `.github/workflows/release.yml`.
+2. Add a `CHANGELOG.md` entry, commit "Release Nax-Copy x.y.z", push `main`.
+3. `git tag -a vX.Y.Z -m "Nax-Copy X.Y.Z"`, `git push origin vX.Y.Z`,
+   `gh release create vX.Y.Z --title "Nax-Copy X.Y.Z" --notes-file <changelog section>` — publishing triggers the upload.
+
 Pitfalls:
 - The CLI is `nxcopy.exe`, not `naxcopy.exe`: file names are case-insensitive, and in the shared install folder it
   overwrote `NaxCopy.exe`/`.dll`. `Build-NaxCopy.ps1` now checks that `NaxCopy.exe` is the app.
