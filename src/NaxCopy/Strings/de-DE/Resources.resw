@@ -5,7 +5,8 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="CancelJobButton.Content" xml:space="preserve"><value>Abbrechen</value></data>
-  <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Erledigte entfernen</value></data>
+  <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Erledigte aus Liste entfernen</value></data>
+  <data name="ClearFinishedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Nimmt alle erledigten Aufträge aus der Liste. Die kopierten Dateien bleiben erhalten.</value></data>
   <data name="Close" xml:space="preserve"><value>Schließen</value></data>
   <data name="CloseRunningBody" xml:space="preserve"><value>Beim Schließen werden sie abgebrochen. Bereits kopierte Dateien bleiben erhalten, eine halb kopierte Datei wird entfernt.</value></data>
   <data name="CloseRunningConfirm" xml:space="preserve"><value>Aufträge abbrechen und schließen</value></data>
@@ -46,7 +47,9 @@
   <data name="ProgressFilesOne" xml:space="preserve"><value>{0} von {1} Datei</value></data>
   <data name="ProgressRemaining" xml:space="preserve"><value>noch {0}</value></data>
   <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} Dateien/s</value></data>
-  <data name="RemoveJobButton.Content" xml:space="preserve"><value>Entfernen</value></data>
+  <data name="ProgressSpeedBytes" xml:space="preserve"><value>{0}/s</value></data>
+  <data name="RemoveJobButton.Content" xml:space="preserve"><value>Aus Liste entfernen</value></data>
+  <data name="RemoveJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Nimmt den Auftrag aus der Liste. Die kopierten Dateien bleiben erhalten.</value></data>
   <data name="Resume" xml:space="preserve"><value>Fortsetzen</value></data>
   <data name="RetryButton.Content" xml:space="preserve"><value>Fehlgeschlagene wiederholen</value></data>
   <data name="RetryPrefix" xml:space="preserve"><value>Wiederholung: </value></data>

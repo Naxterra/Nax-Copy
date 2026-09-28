@@ -20,19 +20,12 @@
             </StackPanel>
         </Grid>
 
-        <ListView x:Name="JobList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" Padding="8,4,8,8">
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="Margin" Value="0,0,0,8" />
-                    <!-- Cards aren't selectable; only their buttons take focus. -->
-                    <Setter Property="IsTabStop" Value="False" />
-                </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.ItemTemplate>
+        <!-- A plain ItemsControl, not a ListView: cards aren't selectable, and its height can be measured to fit the window to it. -->
+        <ScrollViewer x:Name="JobScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,4,16,4">
+        <ItemsControl x:Name="JobList" IsTabStop="False">
+            <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="local:JobViewModel">
-                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    <Border Margin="0,0,0,8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                             CornerRadius="8" Padding="14,12">
                         <StackPanel Spacing="6">
@@ -64,15 +57,16 @@
                         </StackPanel>
                     </Border>
                 </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        </ScrollViewer>
 
-        <StackPanel x:Name="EmptyPanel" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Spacing="8" Padding="24">
+        <StackPanel x:Name="EmptyPanel" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Spacing="8" Padding="24,16">
             <TextBlock x:Uid="EmptyTitle" Text="No copy jobs" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
             <TextBlock x:Name="EmptyBody" TextWrapping="Wrap" TextAlignment="Center" Style="{StaticResource MutedTextStyle}" />
         </StackPanel>
 
-        <Grid Grid.Row="2" Padding="16,8,12,12" ColumnSpacing="8">
+        <Grid x:Name="Footer" Grid.Row="2" Padding="16,4,16,12" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />

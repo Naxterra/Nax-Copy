@@ -9,7 +9,7 @@
     <AssemblyName>nxcopy</AssemblyName>
     <RootNamespace>NaxCopy.Cli</RootNamespace>
     <Product>Nax-Copy</Product>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

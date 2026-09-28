@@ -5,7 +5,8 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="CancelJobButton.Content" xml:space="preserve"><value>Cancel</value></data>
-  <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Clear finished</value></data>
+  <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Clear finished from list</value></data>
+  <data name="ClearFinishedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Removes all finished jobs from the list. The copied files stay.</value></data>
   <data name="Close" xml:space="preserve"><value>Close</value></data>
   <data name="CloseRunningBody" xml:space="preserve"><value>Closing cancels them. Files already copied stay where they are; a file in progress is removed.</value></data>
   <data name="CloseRunningConfirm" xml:space="preserve"><value>Cancel jobs and close</value></data>
@@ -46,7 +47,9 @@
   <data name="ProgressFilesOne" xml:space="preserve"><value>{0} of {1} file</value></data>
   <data name="ProgressRemaining" xml:space="preserve"><value>{0} left</value></data>
   <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} files/s</value></data>
-  <data name="RemoveJobButton.Content" xml:space="preserve"><value>Remove</value></data>
+  <data name="ProgressSpeedBytes" xml:space="preserve"><value>{0}/s</value></data>
+  <data name="RemoveJobButton.Content" xml:space="preserve"><value>Remove from list</value></data>
+  <data name="RemoveJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Removes this job from the list. The copied files stay.</value></data>
   <data name="Resume" xml:space="preserve"><value>Resume</value></data>
   <data name="RetryButton.Content" xml:space="preserve"><value>Retry failed</value></data>
   <data name="RetryPrefix" xml:space="preserve"><value>Retry: </value></data>

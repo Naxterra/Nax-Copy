@@ -24,15 +24,18 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         SystemBackdrop = new MicaBackdrop();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(700, 540));
+        // Width is fixed; the height follows the content (FitToContent).
+        AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(Pixels(WindowWidth), Pixels(MinimumHeight)));
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = 520;
-            presenter.PreferredMinimumHeight = 320;
+            presenter.PreferredMinimumWidth = Pixels(480);
+            presenter.PreferredMinimumHeight = Pixels(MinimumHeight);
         }
 
         JobList.ItemsSource = _jobs;
+        // After every layout pass: refit when the content height changed (a job added, a card losing its file line).
+        RootGrid.LayoutUpdated += (_, _) => FitToContent();
         _jobs.CollectionChanged += (_, _) => UpdateSummary();
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(250);
@@ -53,7 +56,75 @@ public sealed partial class MainWindow : Window
         SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
     }
 
-    private void RootGrid_Loaded(object sender, RoutedEventArgs e) => UpdateSummary();
+    private void RootGrid_Loaded(object sender, RoutedEventArgs e)
+    {
+        UpdateSummary();
+        FitToContent();
+    }
+
+    private const double WindowWidth = 640;
+    private const double MinimumHeight = 200;
+    private const double DialogHeight = 620;
+    private int _dialogs;
+
+    private double Scale => Content?.XamlRoot?.RasterizationScale
+        ?? GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+
+    private int Pixels(double dips) => (int)Math.Ceiling(dips * Scale);
+
+    /// <summary>
+    /// Makes the window exactly as tall as title bar + job cards + footer: no empty area under one job, more room as
+    /// jobs are added, up to 80% of the screen (then the cards scroll). Skipped while maximized or a dialog is open.
+    /// </summary>
+    private void FitToContent()
+    {
+        if (_dialogs > 0 || Content?.XamlRoot is null || AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
+            return;
+
+        // DesiredSize comes from the last layout pass; the ScrollViewer measures the cards with unlimited height,
+        // so it is their full height even when they don't fit.
+        var body = _jobs.Count == 0 ? EmptyPanel.DesiredSize.Height : JobList.DesiredSize.Height + JobScroller.Padding.Top + JobScroller.Padding.Bottom;
+        var height = Math.Max(MinimumHeight, AppTitleBar.Height + body + Footer.DesiredSize.Height);
+        if (Math.Abs(height - _fittedHeight) < 1)
+            return;
+        _fittedHeight = height;
+        SetClientHeight(height);
+    }
+
+    private double _fittedHeight;
+
+    private void SetClientHeight(double dips)
+    {
+        var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var pixels = Math.Min(Pixels(dips), (int)(workArea.Height * 0.8));
+        if (Math.Abs(AppWindow.ClientSize.Height - pixels) <= 1)
+            return;
+        AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(AppWindow.ClientSize.Width, pixels));
+        // Growing must not push the window off the bottom of the screen.
+        var position = AppWindow.Position;
+        var bottom = workArea.Y + workArea.Height;
+        if (position.Y + AppWindow.Size.Height > bottom)
+            AppWindow.Move(new Windows.Graphics.PointInt32(position.X, Math.Max(workArea.Y, bottom - AppWindow.Size.Height)));
+    }
+
+    /// <summary>A ContentDialog can't be taller than its window; grow for the dialog, shrink back afterwards.</summary>
+    public async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
+    {
+        _dialogs++;
+        if (AppWindow.ClientSize.Height < Pixels(DialogHeight))
+            SetClientHeight(DialogHeight);
+        try
+        {
+            dialog.XamlRoot = Content.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogs--;
+            _fittedHeight = 0; // the window was enlarged for the dialog; fit it back
+            FitToContent();
+        }
+    }
 
     private void OnJobChanged(QueuedJob job)
     {
@@ -126,14 +197,14 @@ public sealed partial class MainWindow : Window
         {
             var dialog = new ContentDialog
             {
-                XamlRoot = Content.XamlRoot,
+
                 Title = L.Get("CloseRunningTitle"),
                 Content = L.Get("CloseRunningBody"),
                 PrimaryButtonText = L.Get("CloseRunningConfirm"),
                 CloseButtonText = L.Get("CloseRunningKeep"),
                 DefaultButton = ContentDialogButton.Close,
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary)
                 return;
         }
         finally
@@ -209,13 +280,13 @@ public sealed partial class MainWindow : Window
         {
             var dialog = new ContentDialog
             {
-                XamlRoot = Content.XamlRoot,
+
                 Title = L.Plural("ErrorsTitle", failures.Count, failures.Count),
                 Content = list,
                 PrimaryButtonText = L.Get("ErrorsCopy"),
                 CloseButtonText = L.Get("Close"),
             };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary)
             {
                 var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
                 package.SetText(string.Join(Environment.NewLine, failures.Select(static f => $"{f.Source}\t{f.Target}\t{f.Message}")));
@@ -233,8 +304,8 @@ public sealed partial class MainWindow : Window
         await App.DialogGate.WaitAsync();
         try
         {
-            var dialog = new SettingsDialog { XamlRoot = Content.XamlRoot };
-            await dialog.ShowAsync();
+            var dialog = new SettingsDialog();
+            await ShowDialogAsync(dialog);
         }
         finally
         {
@@ -246,4 +317,7 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint window);
 }

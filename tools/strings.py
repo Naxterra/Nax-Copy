@@ -12,9 +12,11 @@ S = {
     "ShowErrorsButton.Content": ("Show errors", "Fehler anzeigen"),
     "RetryButton.Content": ("Retry failed", "Fehlgeschlagene wiederholen"),
     "OpenTargetButton.Content": ("Open destination", "Ziel öffnen"),
-    "RemoveJobButton.Content": ("Remove", "Entfernen"),
+    "RemoveJobButton.Content": ("Remove from list", "Aus Liste entfernen"),
+    "RemoveJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip": ("Removes this job from the list. The copied files stay.", "Nimmt den Auftrag aus der Liste. Die kopierten Dateien bleiben erhalten."),
     "EmptyTitle.Text": ("No copy jobs", "Keine Kopieraufträge"),
-    "ClearFinishedButton.Content": ("Clear finished", "Erledigte entfernen"),
+    "ClearFinishedButton.Content": ("Clear finished from list", "Erledigte aus Liste entfernen"),
+    "ClearFinishedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip": ("Removes all finished jobs from the list. The copied files stay.", "Nimmt alle erledigten Aufträge aus der Liste. Die kopierten Dateien bleiben erhalten."),
     "SettingsButton.Content": ("Settings", "Einstellungen"),
 
     # ---- job cards (code)
@@ -44,6 +46,7 @@ S = {
     "ProgressFiles": ("{0} of {1} files", "{0} von {1} Dateien"),
     "ProgressFilesOne": ("{0} of {1} file", "{0} von {1} Datei"),
     "ProgressSpeed": ("{0}/s, {1} files/s", "{0}/s, {1} Dateien/s"),
+    "ProgressSpeedBytes": ("{0}/s", "{0}/s"),
     "ProgressRemaining": ("{0} left", "noch {0}"),
     "ProgressErrors": ("{0} errors", "{0} Fehler"),
     "ProgressErrorsOne": ("{0} error", "{0} Fehler"),

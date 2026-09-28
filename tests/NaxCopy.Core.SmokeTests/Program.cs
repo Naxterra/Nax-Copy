@@ -174,6 +174,28 @@ try
     result = await cancelRun;
     Check(result.State == JobState.Cancelled, $"cancelled job reports Cancelled ({result.State})");
 
+    // Rate and remaining time. Case from a real job: 588 files / 5.7 GB, 557 files and 3.8 GB done,
+    // a large file streaming from Google Drive at 22.9 MB/s. Old estimate: 2:22:30 (file rate ~0). Right: ~1.5 min.
+    const long MB = 1024 * 1024;
+    ProgressSnapshot Snap(double seconds, long filesDone, long bytesDone, long totalFiles, long totalBytes, JobState state = JobState.Running) =>
+        new(state, totalFiles, totalBytes, filesDone, bytesDone, filesDone, 0, 0, bytesDone, null, TimeSpan.FromSeconds(seconds));
+    var rate = new TransferRate();
+    for (var t = 0; t <= 20; t++)
+        rate.Update(Snap(100 + t * 0.5, 557, (long)(3.8 * 1024 * MB) + (long)(t * 0.5 * 22.9 * MB), 588, (long)(5.7 * 1024 * MB)));
+    var eta = rate.Remaining(Snap(110, 557, (long)(3.8 * 1024 * MB) + (long)(10 * 22.9 * MB), 588, (long)(5.7 * 1024 * MB)));
+    Check(eta is { TotalSeconds: > 60 and < 90 }, $"large file: remaining {eta} from bytes, not from a near-zero file rate");
+    Check(rate.FilesPerSecond < 1 && Math.Abs(rate.BytesPerSecond / MB - 22.9) < 0.5, $"large file: {rate.BytesPerSecond / MB:N1} MB/s, {rate.FilesPerSecond:N2} files/s");
+
+    rate = new TransferRate();
+    for (var t = 0; t <= 20; t++)
+        rate.Update(Snap(t * 0.25, t * 500, t * 500L * 10 * 1024, 20_000, 20_000L * 10 * 1024));
+    eta = rate.Remaining(Snap(5, 10_000, 10_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024));
+    Check(eta is { TotalSeconds: > 4 and < 6 }, $"small files: remaining {eta} from 2,000 files/s");
+
+    rate.Update(Snap(65, 10_000, 10_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024, JobState.Paused)); // one minute paused
+    rate.Update(Snap(65.5, 11_000, 11_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024));
+    Check(rate.FilesPerSecond > 1_500, $"a pause doesn't drag the rate down afterwards ({rate.FilesPerSecond:N0} files/s)");
+
     // Hand-off protocol and server
     var sent = new HandoffRequest(CopyMode.Move, @"D:\Ziel mit Ümlaut", [@"C:\a.txt", @"C:\Ordner\b", new string('x', 300)]);
     var parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(sent).AsSpan(4));

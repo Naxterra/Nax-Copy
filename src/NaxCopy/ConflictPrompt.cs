@@ -31,7 +31,6 @@ public static class ConflictPrompt
                 var applyToAll = new CheckBox { Content = L.Get("ConflictApplyToAll") };
                 open = new ContentDialog
                 {
-                    XamlRoot = App.Window.Content.XamlRoot,
                     Title = L.Get("ConflictTitle"),
                     Content = BuildContent(conflict, applyToAll),
                     PrimaryButtonText = L.Get("ConflictReplace"),
@@ -39,7 +38,7 @@ public static class ConflictPrompt
                     CloseButtonText = L.Get("ConflictSkip"),
                     DefaultButton = ContentDialogButton.Primary,
                 };
-                var result = await open.ShowAsync();
+                var result = await App.Window.ShowDialogAsync(open);
                 var action = result switch
                 {
                     ContentDialogResult.Primary => ConflictAction.Overwrite,

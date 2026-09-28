@@ -8,11 +8,7 @@ namespace NaxCopy;
 /// <summary>One card in the job list. <see cref="Refresh"/> is called by the window's timer while the job runs.</summary>
 public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
 {
-    private double _bytesPerSecond;
-    private double _filesPerSecond;
-    private long _lastBytes;
-    private long _lastFiles;
-    private TimeSpan _lastElapsed;
+    private readonly TransferRate _rate = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -59,7 +55,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         CanRetry = IsFinished && result!.Failures.Any(static f => f.Source.Length > 0);
         CurrentFile = p.CurrentFile ?? "";
 
-        UpdateRates(p);
+        _rate.Update(p);
 
         if (result is not null)
         {
@@ -103,8 +99,11 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
             };
             if (!IsPaused && p.Elapsed.TotalSeconds > 1)
             {
-                parts.Add(L.Format("ProgressSpeed", ByteFormat.Format(_bytesPerSecond), N((long)_filesPerSecond)));
-                if (Remaining(p) is { } remaining)
+                // Files per second only while it says something (small files); during a large file it would read "0".
+                parts.Add(_rate.FilesPerSecond >= 1
+                    ? L.Format("ProgressSpeed", ByteFormat.Format(_rate.BytesPerSecond), N((long)Math.Round(_rate.FilesPerSecond)))
+                    : L.Format("ProgressSpeedBytes", ByteFormat.Format(_rate.BytesPerSecond)));
+                if (_rate.Remaining(p) is { } remaining)
                     parts.Add(L.Format("ProgressRemaining", Duration(remaining)));
             }
             if (p.FilesFailed > 0)
@@ -113,30 +112,6 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         }
 
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
-    }
-
-    private void UpdateRates(ProgressSnapshot p)
-    {
-        var seconds = (p.Elapsed - _lastElapsed).TotalSeconds;
-        if (seconds < 0.2 || IsPaused)
-            return;
-        var bytesRate = (p.BytesDone - _lastBytes) / seconds;
-        var filesRate = (p.FilesDone - _lastFiles) / seconds;
-        // Smoothed, so the numbers are readable while thousands of tiny files fly by.
-        _bytesPerSecond = _lastElapsed == TimeSpan.Zero ? bytesRate : _bytesPerSecond * 0.8 + bytesRate * 0.2;
-        _filesPerSecond = _lastElapsed == TimeSpan.Zero ? filesRate : _filesPerSecond * 0.8 + filesRate * 0.2;
-        _lastBytes = p.BytesDone;
-        _lastFiles = p.FilesDone;
-        _lastElapsed = p.Elapsed;
-    }
-
-    private TimeSpan? Remaining(ProgressSnapshot p)
-    {
-        // Whichever is slower — bytes or file count — decides; small files are bound by count, large ones by bytes.
-        var byBytes = _bytesPerSecond > 0 ? (p.TotalBytes - p.BytesDone) / _bytesPerSecond : 0;
-        var byFiles = _filesPerSecond > 0 ? (p.TotalFiles - p.FilesDone) / _filesPerSecond : 0;
-        var seconds = Math.Max(byBytes, byFiles);
-        return seconds > 0 && seconds < TimeSpan.FromDays(7).TotalSeconds ? TimeSpan.FromSeconds(seconds) : null;
     }
 
     private static string N(long value) => value.ToString("N0", CultureInfo.CurrentCulture);

@@ -22,7 +22,12 @@ public static class HandoffProtocol
     public const uint Magic = 0x3143584E;
     private const int MaxMessageBytes = 64 * 1024 * 1024;
 
-    public static string PipeName { get; } = $"NaxCopy-{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
+    /// <summary>
+    /// NaxCopy-&lt;session&gt;, as the Explorer handler builds it. NAXCOPY_PIPE_SUFFIX (development only) gives a test
+    /// instance its own pipe, so it runs next to the installed Nax-Copy instead of handing everything to it.
+    /// </summary>
+    public static string PipeName { get; } =
+        $"NaxCopy-{System.Diagnostics.Process.GetCurrentProcess().SessionId}{Environment.GetEnvironmentVariable("NAXCOPY_PIPE_SUFFIX")}";
 
     public static byte[] Serialize(HandoffRequest request)
     {

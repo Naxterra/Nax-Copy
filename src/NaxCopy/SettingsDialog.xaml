@@ -17,6 +17,8 @@
     </ContentDialog.Resources>
 
     <!-- ComboBox items are filled in code so they can be translated. -->
+    <!-- Scrolls when the window is too low for all settings (the dialog can't be taller than the window). -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,14,0" Margin="0,0,-14,0">
     <StackPanel Width="460" Spacing="12">
         <ToggleSwitch x:Name="IntegrationSwitch" x:Uid="SettingsIntegration" Header="Take over copy, paste and drag in Explorer" />
         <TextBlock x:Name="IntegrationHint" Style="{StaticResource HintStyle}" Margin="0,-8,0,0" />
@@ -33,4 +35,5 @@
         <ComboBox x:Name="LanguageBox" x:Uid="SettingsLanguage" Header="Language" HorizontalAlignment="Stretch" />
         <TextBlock x:Uid="SettingsLanguageHint" Style="{StaticResource HintStyle}" Margin="0,-8,0,0" Text="Takes effect the next time Nax-Copy starts." />
     </StackPanel>
+    </ScrollViewer>
 </ContentDialog>

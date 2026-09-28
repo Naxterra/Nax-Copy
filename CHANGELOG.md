@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1 — 2026-09-28
+
+- One installer instead of two: the setup shows German on German Windows and English elsewhere.
+- Remaining time is right during large files: it was computed from a near-zero file rate and showed hours
+  (e.g. 2:22:30 for 1.5 minutes left). It now goes by bytes for large files and by file count for many small ones,
+  and a pause no longer drags the rate down.
+- "0 Dateien/s" no longer appears while a large file copies.
+- The window fits its content: no empty area under a single job; it grows for more jobs and for dialogs.
+- The settings dialog scrolls, so all settings (including the language) are reachable.
+- "Entfernen" is now "Aus Liste entfernen", with a tooltip: it removes the job from the list, the files stay.
+
 ## 0.1.0 — 2026-09-28
 
 - First version: parallel copy engine (CopyFile2, small files many at a time, large files unbuffered with progress),
