@@ -27,6 +27,8 @@ public sealed partial class MainWindow : Window
         // Width is fixed; the height follows the content (FitToContent).
         AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(Pixels(WindowWidth), Pixels(MinimumHeight)));
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
+        if (App.IsElevated)
+            AppWindow.Title = TitleText.Text = L.Get("TitleElevated");
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.PreferredMinimumWidth = Pixels(480);
@@ -174,8 +176,7 @@ public sealed partial class MainWindow : Window
     private void UpdateSummary()
     {
         EmptyPanel.Visibility = _jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        // With no jobs the empty panel has its own "new job" button; the footer keeps only Settings.
-        NewJobButton.Visibility = ClearFinishedButton.Visibility = _jobs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ClearFinishedButton.Visibility = _jobs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyBody.Text = !SettingsStore.ExplorerHandlerInstalled ? L.Get("EmptyNoIntegration")
             : !SettingsStore.ExplorerIntegration ? L.Get("EmptyIntegrationOff")
             : L.Get("EmptyIntegrationOn");
@@ -264,7 +265,16 @@ public sealed partial class MainWindow : Window
 
     private void Retry_Click(object sender, RoutedEventArgs e)
     {
-        var job = Row(sender).Job;
+        var row = Row(sender);
+        var job = row.Job;
+        if (job.NeedsElevation)
+        {
+            // Nothing ran (UAC was declined): ask again with the same job, in place of this card.
+            App.Queue.Remove(job);
+            _jobs.Remove(row);
+            App.Enqueue(new HandoffRequest(job.Request.Mode, job.Request.Destination, job.Request.Sources));
+            return;
+        }
         _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions()));
     }
 
@@ -296,19 +306,7 @@ public sealed partial class MainWindow : Window
         var job = Row(sender).Job;
         var failures = job.Result?.Failures ?? [];
         var lines = failures.Select(static f => $"{f.Message}{Environment.NewLine}    {(f.Source.Length > 0 ? f.Source : f.Target)}").ToList();
-        var content = new StackPanel { Spacing = 8 };
-        // "Access denied" at a target that needs elevation (C:\Program Files …): say why and what works instead.
-        if (failures.Any(static f => f.ErrorCode == 5) && !FolderAccess.CanCreateIn(job.Request.Destination))
-        {
-            content.Children.Add(new TextBlock
-            {
-                Text = L.Get("ErrorsNeedAdmin"),
-                TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 460,
-                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"],
-            });
-        }
-        content.Children.Add(new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = 420 });
+        var content = new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = 420 };
         await App.DialogGate.WaitAsync();
         try
         {
@@ -325,22 +323,6 @@ public sealed partial class MainWindow : Window
                 package.SetText(string.Join(Environment.NewLine, failures.Select(static f => $"{f.Source}\t{f.Target}\t{f.Message}")));
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
             }
-        }
-        finally
-        {
-            App.DialogGate.Release();
-        }
-    }
-
-    private async void NewJob_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new NewJobDialog();
-        await App.DialogGate.WaitAsync();
-        try
-        {
-            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || dialog.Request is not { } request)
-                return;
-            App.Enqueue(request);
         }
         finally
         {

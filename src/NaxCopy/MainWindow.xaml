@@ -16,7 +16,7 @@
         <Grid x:Name="AppTitleBar" Height="40" Padding="14,0,0,0">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Image Source="Assets/AppIcon-256.png" Width="18" Height="18" />
-                <TextBlock Text="Nax-Copy" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleText" Text="Nax-Copy" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 
@@ -64,8 +64,6 @@
         <StackPanel x:Name="EmptyPanel" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Spacing="8" Padding="24,16">
             <TextBlock x:Uid="EmptyTitle" Text="No copy jobs" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
             <TextBlock x:Name="EmptyBody" TextWrapping="Wrap" TextAlignment="Center" Style="{StaticResource MutedTextStyle}" />
-            <Button x:Uid="EmptyNewJobButton" Content="New job…" HorizontalAlignment="Center" Margin="0,8,0,0"
-                    Style="{StaticResource AccentButtonStyle}" Click="NewJob_Click" />
         </StackPanel>
 
         <Grid x:Name="Footer" Grid.Row="2" Padding="16,4,16,12" ColumnSpacing="8">
@@ -73,12 +71,10 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="SummaryText" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <Button x:Name="NewJobButton" x:Uid="NewJobButton" Grid.Column="1" Content="New job…" Click="NewJob_Click" />
-            <Button x:Name="ClearFinishedButton" x:Uid="ClearFinishedButton" Grid.Column="2" Content="Clear finished" Click="ClearFinished_Click" />
-            <Button x:Uid="SettingsButton" Grid.Column="3" Content="Settings" Click="Settings_Click" />
+            <Button x:Name="ClearFinishedButton" x:Uid="ClearFinishedButton" Grid.Column="1" Content="Clear finished" Click="ClearFinished_Click" />
+            <Button x:Uid="SettingsButton" Grid.Column="2" Content="Settings" Click="Settings_Click" />
         </Grid>
     </Grid>
 </Window>

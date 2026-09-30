@@ -52,7 +52,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         PauseText = L.Get(IsPaused ? "Resume" : "Pause");
         CanCancel = !IsFinished;
         CanStartNow = Job.IsWaiting;
-        CanRetry = IsFinished && result!.Failures.Any(static f => f.Source.Length > 0);
+        CanRetry = IsFinished && (Job.NeedsElevation || result!.Failures.Any(static f => f.Source.Length > 0));
         CurrentFile = p.CurrentFile ?? "";
 
         _rate.Update(p);

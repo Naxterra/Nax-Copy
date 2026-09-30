@@ -10,7 +10,10 @@ namespace NaxCopy;
 ///   NaxCopy.exe --background                 started by the Explorer handler; the hand-off follows over the pipe
 ///   NaxCopy.exe copy|move <source>... <dest>  queue a job (handed to a running instance if there is one)
 ///   NaxCopy.exe                               open the window
+///   NaxCopy.exe --elevated --job … --sha256 … one job that needs administrator rights, started through UAC
 /// The first instance owns the session's hand-off pipe; later instances forward to it and exit.
+/// Nax-Copy runs unelevated. A job whose target (or a move's originals) needs administrator rights goes to a separate
+/// elevated instance via UAC, one prompt per job; that instance runs only its job and listens to nothing.
 /// </summary>
 public partial class App : Application
 {
@@ -44,6 +47,25 @@ public partial class App : Application
         {
             Dispatcher = DispatcherQueue.GetForCurrentThread();
             var arguments = Environment.GetCommandLineArgs().Skip(1).ToList();
+
+            if (arguments.Contains(ElevatedJob.Switch))
+            {
+                // Elevated instance: exactly the approved job, no pipe (nothing else may drive an elevated copier).
+                if (!IsElevated || ElevatedJob.Load(arguments) is not { } job)
+                {
+                    WriteCrashLog(new InvalidOperationException($"Elevated start refused (elevated={IsElevated}, job valid=false)."));
+                    Exit();
+                    return;
+                }
+                Queue.QueuePerDisk = Settings.QueuePerDisk;
+                Window = new MainWindow();
+                Window.ShowAndActivate();
+                var elevatedRequest = new CopyRequest(job.Sources, job.Destination, job.Mode);
+                var elevatedOptions = Settings.CreateOptions();
+                _ = Task.Run(() => Queue.Enqueue(elevatedRequest, elevatedOptions, ConflictPrompt.AskAsync));
+                return;
+            }
+
             var background = arguments.Remove("--background");
             var request = ParseRequest(arguments);
 
@@ -87,13 +109,53 @@ public partial class App : Application
         return true;
     }
 
+    /// <summary>True in the elevated instance (or when UAC is off and the user is an administrator).</summary>
+    public static bool IsElevated { get; } =
+        new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
     internal static void Enqueue(HandoffRequest request)
     {
-        Window?.ShowAndActivate();
         var copyRequest = new CopyRequest(request.Sources, request.Destination, request.Mode);
         var options = Settings.CreateOptions();
-        // Probing the volumes touches the devices; keep it off the UI thread.
-        _ = Task.Run(() => Queue.Enqueue(copyRequest, options, ConflictPrompt.AskAsync));
+        var declined = LocalizationService.Get("ElevationDeclined"); // resources are read on the UI thread
+        var failed = LocalizationService.Get("ElevationFailed");
+        // Access checks and volume probing touch the devices; keep them off the UI thread.
+        _ = Task.Run(() =>
+        {
+            if (!IsElevated && FolderAccess.NeedsElevation(copyRequest))
+            {
+                if (StartElevated(request, declined, failed) is { } failure)
+                {
+                    Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
+                    Queue.AddElevationFailure(copyRequest, failure.Message, failure.Code);
+                }
+                return;
+            }
+            Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
+            Queue.Enqueue(copyRequest, options, ConflictPrompt.AskAsync);
+        });
+    }
+
+    /// <summary>Starts an elevated Nax-Copy for this one job (UAC prompt). Null when it started, else why not.</summary>
+    private static (string Message, int Code)? StartElevated(HandoffRequest request, string declined, string failed)
+    {
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
+            foreach (var argument in ElevatedJob.Prepare(request, Path.Combine(SettingsStore.DataDirectory, "jobs")))
+                startInfo.ArgumentList.Add(argument);
+            System.Diagnostics.Process.Start(startInfo);
+            return null;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) // ERROR_CANCELLED: UAC declined
+        {
+            return (declined, 1223);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            return (string.Format(System.Globalization.CultureInfo.CurrentCulture, failed, ex.Message), ex.HResult);
+        }
     }
 
     private static HandoffRequest? ParseRequest(List<string> arguments)

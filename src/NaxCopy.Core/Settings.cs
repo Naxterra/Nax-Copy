@@ -13,9 +13,6 @@ public sealed class AppSettings
     /// <summary>Close the window (and exit) when all jobs finished without errors.</summary>
     public bool CloseWhenDone { get; set; } = true;
 
-    /// <summary>Destination of the last job started from the "new job" dialog; offered again next time.</summary>
-    public string? LastDestination { get; set; }
-
     public CopyOptions CreateOptions() => new() { Conflict = DefaultConflict, Verify = Verify };
 }
 

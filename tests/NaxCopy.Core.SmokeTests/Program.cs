@@ -213,6 +213,49 @@ try
     if (!new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
         Check(!FolderAccess.CanCreateIn(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "write access: Program Files is not writable without elevation");
 
+    // Elevation decision
+    var me = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+    var undeletable = Path.Combine(root, "keep-me");
+    Directory.CreateDirectory(undeletable);
+    File.WriteAllText(Path.Combine(undeletable, "locked.txt"), "x");
+    var keepAcl = new DirectoryInfo(undeletable).GetAccessControl();
+    keepAcl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(me,
+        System.Security.AccessControl.FileSystemRights.Delete | System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles,
+        System.Security.AccessControl.AccessControlType.Deny));
+    new DirectoryInfo(undeletable).SetAccessControl(keepAcl);
+    var fileAcl = new FileInfo(Path.Combine(undeletable, "locked.txt")).GetAccessControl();
+    fileAcl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(me, System.Security.AccessControl.FileSystemRights.Delete, System.Security.AccessControl.AccessControlType.Deny));
+    new FileInfo(Path.Combine(undeletable, "locked.txt")).SetAccessControl(fileAcl);
+    Check(FolderAccess.CanDelete(Path.Combine(src, "big.bin")) && !FolderAccess.CanDelete(Path.Combine(undeletable, "locked.txt")), "delete check: normal file yes, protected file no");
+    Check(!FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(undeletable, "locked.txt")], Path.Combine(root, "anywhere"), CopyMode.Copy)), "no elevation: copying a protected file to a writable folder");
+    Check(FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(undeletable, "locked.txt")], Path.Combine(root, "anywhere"), CopyMode.Move)), "elevation: moving a file the user may not delete");
+    Check(FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(src, "big.bin")], denied, CopyMode.Copy)), "elevation: target the user may not write to");
+    foreach (var (path, isDirectory) in new[] { (Path.Combine(undeletable, "locked.txt"), false), (undeletable, true) })
+    {
+        // Lift the deny rules again so the test folder can be deleted.
+        if (isDirectory)
+        {
+            var a = new DirectoryInfo(path).GetAccessControl(); a.PurgeAccessRules(me); new DirectoryInfo(path).SetAccessControl(a);
+        }
+        else
+        {
+            var a = new FileInfo(path).GetAccessControl(); a.PurgeAccessRules(me); new FileInfo(path).SetAccessControl(a);
+        }
+    }
+
+    // Elevated job hand-over: the approved job only, tamper-evident
+    var jobDirectory = Path.Combine(root, "jobs");
+    var elevatedRequest = new HandoffRequest(CopyMode.Move, @"C:\Program Files\Ziel", [@"C:\Quelle\a.txt", @"C:\Quelle\Ordner"]);
+    var elevatedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory);
+    var loaded = ElevatedJob.Load(elevatedArgs);
+    Check(loaded is not null && loaded.Mode == CopyMode.Move && loaded.Destination == elevatedRequest.Destination && loaded.Sources.SequenceEqual(elevatedRequest.Sources),
+        "elevated job: loads exactly what was prepared");
+    Check(!Directory.EnumerateFiles(jobDirectory).Any(), "elevated job: the job file is deleted after loading");
+    Check(ElevatedJob.Load(elevatedArgs) is null, "elevated job: can't be loaded twice");
+    var tamperedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory).ToList();
+    File.WriteAllText(tamperedArgs[tamperedArgs.IndexOf("--job") + 1], """{"Mode":0,"Destination":"C:\\Windows\\System32","Sources":["C:\\evil.dll"]}""");
+    Check(ElevatedJob.Load(tamperedArgs) is null, "elevated job: a changed job file is refused");
+
     // Hand-off protocol and server
     var sent = new HandoffRequest(CopyMode.Move, @"D:\Ziel mit Ümlaut", [@"C:\a.txt", @"C:\Ordner\b", new string('x', 300)]);
     var parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(sent).AsSpan(4));

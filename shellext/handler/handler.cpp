@@ -117,28 +117,6 @@ bool IsLocalExistingPath(const std::wstring& path)
     return type == DRIVE_FIXED || type == DRIVE_REMOVABLE;
 }
 
-// Nax-Copy runs as the user, not elevated. Where Explorer would ask for administrator permission (C:\Program Files,
-// C:\Windows), the operation stays with Explorer and its UAC prompt. Windows answers these by the actual rights.
-bool HasAccess(const std::wstring& path, DWORD rights)
-{
-    HANDLE handle = CreateFileW(path.c_str(), rights, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (handle == INVALID_HANDLE_VALUE)
-        return false;
-    CloseHandle(handle);
-    return true;
-}
-
-bool CanCreateIn(const std::wstring& folder)
-{
-    return HasAccess(folder, FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY);
-}
-
-bool CanDelete(const std::wstring& path)
-{
-    return HasAccess(path, DELETE);
-}
-
 bool GermanUi()
 {
     return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_GERMAN;
@@ -382,11 +360,7 @@ public:
             Log(L"Initialize: destination is not a local folder");
             return S_OK;
         }
-        if (!CanCreateIn(destination))
-        {
-            Log(L"Initialize: no write access to \"%s\" without elevation - left to Explorer", destination);
-            return S_OK;
-        }
+        // Targets that need administrator rights are taken over too: Nax-Copy asks for elevation itself (UAC).
         m_destination = destination;
 
         FORMATETC format = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
@@ -445,16 +419,6 @@ public:
             for (const auto& source : m_sources)
                 allSameVolume = allSameVolume && _wcsicmp(VolumeOf(source).c_str(), destinationVolume.c_str()) == 0;
             takeDefault = !allSameVolume;
-
-            // A move deletes the originals; if that needs elevation, Explorer (with its UAC prompt) does the move.
-            for (const auto& source : m_sources)
-            {
-                if (!CanDelete(source))
-                {
-                    Log(L"QueryContextMenu: \"%s\" can't be deleted without elevation - move left to Explorer", source.c_str());
-                    return MAKE_HRESULT(SEVERITY_SUCCESS, FACILITY_NULL, 0);
-                }
-            }
         }
 
         bool german = GermanUi();

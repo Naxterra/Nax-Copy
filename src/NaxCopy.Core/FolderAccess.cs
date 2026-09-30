@@ -32,4 +32,18 @@ public static class FolderAccess
         using SafeFileHandle handle = Win32.CreateFile(Win32.Extended(current), rights, ShareAll, 0, OpenExisting, BackupSemantics, 0);
         return !handle.IsInvalid;
     }
+
+    /// <summary>Whether a file or folder may be deleted (what a move does to its originals).</summary>
+    public static bool CanDelete(string path)
+    {
+        const uint delete = 0x00010000;
+        const uint openReparsePoint = 0x00200000;
+        using SafeFileHandle handle = Win32.CreateFile(Win32.Extended(Path.GetFullPath(path)), delete, ShareAll, 0, OpenExisting, BackupSemantics | openReparsePoint, 0);
+        return !handle.IsInvalid;
+    }
+
+    /// <summary>A job that only an elevated Nax-Copy can do: the target isn't writable, or a move's originals can't be deleted.</summary>
+    public static bool NeedsElevation(CopyRequest request) =>
+        !CanCreateIn(request.Destination)
+        || (request.Mode == CopyMode.Move && request.Sources.Any(static source => !CanDelete(source)));
 }

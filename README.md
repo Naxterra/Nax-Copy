@@ -58,9 +58,8 @@ instance: 14 ms.
    (the mechanism of Ultracopier's catchcopy and TeraCopy). Explorer builds a drop menu for every paste and every
    drop and runs its default item. The handler adds "Mit Nax-Copy hierher kopieren / verschieben" and makes it the
    default — only for real files on local drives, and not for moves within one volume (Explorer renames instantly
-   and keeps Ctrl+Z). Zip contents, phones, network paths and Alt+drag (create shortcut) stay with Explorer, and so
-   does anything that needs administrator rights (target folder not writable for the user, e.g. C:\Program Files,
-   or a move whose originals the user may not delete): Nax-Copy runs unelevated, Explorer asks for permission.
+   and keeps Ctrl+Z). Zip contents, phones, network paths and Alt+drag (create shortcut) stay with Explorer.
+   Targets that need administrator rights are taken over too (see "Elevation" below).
 2. On a background thread (Explorer never waits) the DLL connects to `\\.\pipe\NaxCopy-<session>`, starting
    `NaxCopy.exe --background` if nothing listens, sends the paths and waits ≤ 5 s for a one-byte acknowledgement.
    Only the current user can open the pipe; it doubles as the single-instance check.
@@ -73,6 +72,21 @@ Switch off in Settings, or `HKCU\Software\NaxCopy\ExplorerIntegration` = 0. Diag
 Verified on Windows 11 26200 with the probe and the real handler, in explorer.exe: Ctrl+C/V (default item 1
 "Hierher kopieren"), Ctrl+X/V (item 2), left drag within a drive (move → left to Explorer), left drag to another
 drive (copy → Nax-Copy), right drag (menu shows the Nax-Copy items).
+
+## Elevation (like TeraCopy's admin mode)
+
+Nax-Copy runs unelevated. When a job's target isn't writable for the user (C:\Program Files …) or a move's
+originals can't be deleted (`FolderAccess.NeedsElevation`), the running instance starts a second `NaxCopy.exe`
+through UAC (`runas`) for that one job; declining shows a failed card, "Fehlgeschlagene wiederholen" asks again.
+
+- The job goes to the elevated process as `%LOCALAPPDATA%\NaxCopy\jobs\<guid>.json` plus its SHA-256 on the
+  command line (`ElevatedJob`). The elevated process hashes the bytes it read, refuses a mismatch, and deletes the file:
+  it runs exactly the job the user approved, even though the file is user-writable.
+- The elevated instance opens no pipe and accepts nothing else. Otherwise any process of the user could drive an
+  elevated copier without a UAC prompt. So every protected job gets its own prompt, and its own window titled
+  "Nax-Copy (Administrator)".
+- Verified 2026-10-01: paste into an admin-only folder → hand-off → UAC → elevated window → 3 files copied, owned by
+  Administrators; an unelevated start with valid `--elevated` arguments is refused.
 
 ## Build and test
 

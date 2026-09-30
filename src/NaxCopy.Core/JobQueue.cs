@@ -14,6 +14,9 @@ public sealed class QueuedJob
 
     public bool IsRetry { get; }
 
+    /// <summary>Needed administrator rights, which were refused (UAC declined) or couldn't be requested; nothing ran.</summary>
+    public bool NeedsElevation { get; internal init; }
+
     public int Id { get; } = Interlocked.Increment(ref _nextId);
     public CopyRequest Request { get; }
     public CopyJob Job { get; }
@@ -68,6 +71,25 @@ public sealed class JobQueue
             return null;
         options.Conflict = ConflictPolicy.Overwrite;
         return Add(finished.Request, new CopyJob(CopyPlan.ForRetry(plan, result.Failures), options), isRetry: true);
+    }
+
+    /// <summary>
+    /// Shows a job that didn't run because it needs administrator rights and the elevated instance didn't start
+    /// (UAC declined). It appears as failed; retrying asks again.
+    /// </summary>
+    public QueuedJob AddElevationFailure(CopyRequest request, string message, int errorCode)
+    {
+        var result = new CopyResult(JobState.Failed, 0, 0, 0, 0, TimeSpan.Zero, [new ItemFailure("", request.Destination, message, errorCode)], []);
+        var queued = new QueuedJob(request, new CopyJob(request), [], isRetry: false)
+        {
+            NeedsElevation = true,
+            Result = result,
+            Completion = Task.FromResult(result),
+        };
+        lock (_lock)
+            _jobs.Add(queued);
+        JobChanged?.Invoke(queued);
+        return queued;
     }
 
     private QueuedJob Add(CopyRequest request, CopyJob job, bool isRetry)

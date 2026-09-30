@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4 — 2026-10-01
+
+- Nax-Copy replaces Explorer's copy completely again: targets that need administrator rights (C:\Program Files …)
+  and moves whose originals need them are taken over too. Nax-Copy asks through UAC and runs that job in a separate
+  "Nax-Copy (Administrator)" window; declining shows the job as failed, "Fehlgeschlagene wiederholen" asks again.
+  The elevated instance runs only the approved job (checked by SHA-256) and accepts nothing else.
+- Removed "Neuer Auftrag…": Nax-Copy is the Explorer copy engine, not a separate copy program.
+
 ## 0.1.3 — 2026-09-30
 
 - Fixed: copying into a folder that needs administrator rights (e.g. C:\Program Files) failed with "Zugriff
