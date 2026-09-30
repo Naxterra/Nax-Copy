@@ -2,6 +2,8 @@ using NaxCopy.Core;
 
 // dotnet run -- [--second-volume <folder on another drive>]
 // Everything happens under %TEMP%\NaxCopySmoke (and <folder>\NaxCopySmoke), which is deleted before and after.
+// Own pipe name, so the hand-off tests don't collide with a Nax-Copy that is running on this PC.
+Environment.SetEnvironmentVariable("NAXCOPY_PIPE_SUFFIX", "-smoketest");
 var secondIndex = Array.IndexOf(args, "--second-volume");
 var root = Path.Combine(Path.GetTempPath(), "NaxCopySmoke");
 var otherRoot = secondIndex >= 0 ? Path.Combine(args[secondIndex + 1], "NaxCopySmoke") : null;
@@ -195,6 +197,21 @@ try
     rate.Update(Snap(65, 10_000, 10_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024, JobState.Paused)); // one minute paused
     rate.Update(Snap(65.5, 11_000, 11_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024));
     Check(rate.FilesPerSecond > 1_500, $"a pause doesn't drag the rate down afterwards ({rate.FilesPerSecond:N0} files/s)");
+
+    // Write access check (what the Explorer handler and the new-job dialog rely on)
+    var denied = Path.Combine(root, "no-write");
+    Directory.CreateDirectory(denied);
+    var acl = new DirectoryInfo(denied).GetAccessControl();
+    acl.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+        System.Security.AccessControl.FileSystemRights.CreateFiles | System.Security.AccessControl.FileSystemRights.CreateDirectories,
+        System.Security.AccessControl.AccessControlType.Deny));
+    new DirectoryInfo(denied).SetAccessControl(acl);
+    Check(FolderAccess.CanCreateIn(root), "write access: own temp folder is writable");
+    Check(!FolderAccess.CanCreateIn(denied), "write access: folder that denies creating files is not");
+    Check(!FolderAccess.CanCreateIn(Path.Combine(denied, "new", "deeper")), "write access: a new folder inside it is not either");
+    Check(FolderAccess.CanCreateIn(Path.Combine(root, "not-yet", "there")), "write access: a new folder in a writable parent is");
+    if (!new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+        Check(!FolderAccess.CanCreateIn(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "write access: Program Files is not writable without elevation");
 
     // Hand-off protocol and server
     var sent = new HandoffRequest(CopyMode.Move, @"D:\Ziel mit Ümlaut", [@"C:\a.txt", @"C:\Ordner\b", new string('x', 300)]);

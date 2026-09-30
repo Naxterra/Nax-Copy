@@ -58,7 +58,9 @@ instance: 14 ms.
    (the mechanism of Ultracopier's catchcopy and TeraCopy). Explorer builds a drop menu for every paste and every
    drop and runs its default item. The handler adds "Mit Nax-Copy hierher kopieren / verschieben" and makes it the
    default — only for real files on local drives, and not for moves within one volume (Explorer renames instantly
-   and keeps Ctrl+Z). Zip contents, phones, network paths and Alt+drag (create shortcut) stay with Explorer.
+   and keeps Ctrl+Z). Zip contents, phones, network paths and Alt+drag (create shortcut) stay with Explorer, and so
+   does anything that needs administrator rights (target folder not writable for the user, e.g. C:\Program Files,
+   or a move whose originals the user may not delete): Nax-Copy runs unelevated, Explorer asks for permission.
 2. On a background thread (Explorer never waits) the DLL connects to `\\.\pipe\NaxCopy-<session>`, starting
    `NaxCopy.exe --background` if nothing listens, sends the paths and waits ≤ 5 s for a one-byte acknowledgement.
    Only the current user can open the pipe; it doubles as the single-instance check.

@@ -105,6 +105,8 @@ public sealed partial class NewJobDialog : ContentDialog
             error = L.Get("NewJobDestinationNotFull");
         else if (destination.Length > 0 && File.Exists(destination))
             error = L.Get("NewJobDestinationIsFile");
+        else if (destination.Length > 0 && !FolderAccess.CanCreateIn(destination))
+            error = L.Get("NewJobDestinationNeedsAdmin");
         DestinationError.Text = error ?? "";
         DestinationError.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
         IsPrimaryButtonEnabled = _sources.Count > 0 && destination.Length > 0 && error is null;

@@ -296,15 +296,26 @@ public sealed partial class MainWindow : Window
         var job = Row(sender).Job;
         var failures = job.Result?.Failures ?? [];
         var lines = failures.Select(static f => $"{f.Message}{Environment.NewLine}    {(f.Source.Length > 0 ? f.Source : f.Target)}").ToList();
-        var list = new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = 420 };
+        var content = new StackPanel { Spacing = 8 };
+        // "Access denied" at a target that needs elevation (C:\Program Files …): say why and what works instead.
+        if (failures.Any(static f => f.ErrorCode == 5) && !FolderAccess.CanCreateIn(job.Request.Destination))
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = L.Get("ErrorsNeedAdmin"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 460,
+                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SystemFillColorCautionBrush"],
+            });
+        }
+        content.Children.Add(new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = 420 });
         await App.DialogGate.WaitAsync();
         try
         {
             var dialog = new ContentDialog
             {
-
                 Title = L.Plural("ErrorsTitle", failures.Count, failures.Count),
-                Content = list,
+                Content = content,
                 PrimaryButtonText = L.Get("ErrorsCopy"),
                 CloseButtonText = L.Get("Close"),
             };

@@ -32,6 +32,7 @@
   <data name="EmptyNoIntegration" xml:space="preserve"><value>The Explorer integration is not installed. Reinstall Nax-Copy to have it take over copy and paste.</value></data>
   <data name="EmptyTitle.Text" xml:space="preserve"><value>No copy jobs</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Copy list</value></data>
+  <data name="ErrorsNeedAdmin" xml:space="preserve"><value>Only administrators may write to this destination, and Nax-Copy runs without administrator rights. Copy there with Explorer, which asks for permission — from now on Nax-Copy leaves such targets to Explorer by itself.</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
   <data name="NewJobAddFiles.Content" xml:space="preserve"><value>Add files…</value></data>
@@ -41,6 +42,7 @@
   <data name="NewJobDestination.Text" xml:space="preserve"><value>Where to</value></data>
   <data name="NewJobDestinationBox.PlaceholderText" xml:space="preserve"><value>Destination folder, e.g. D:\Backup</value></data>
   <data name="NewJobDestinationIsFile" xml:space="preserve"><value>That is a file, not a folder.</value></data>
+  <data name="NewJobDestinationNeedsAdmin" xml:space="preserve"><value>Windows only lets administrators write to this folder, and Nax-Copy runs without administrator rights. Copy there with Explorer, which asks for permission.</value></data>
   <data name="NewJobDestinationNotFull" xml:space="preserve"><value>Enter a full path, e.g. D:\Backup.</value></data>
   <data name="NewJobDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="NewJobDialog.PrimaryButtonText" xml:space="preserve"><value>Start</value></data>

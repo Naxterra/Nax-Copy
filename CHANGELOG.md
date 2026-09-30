@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3 — 2026-09-30
+
+- Fixed: copying into a folder that needs administrator rights (e.g. C:\Program Files) failed with "Zugriff
+  verweigert", because Nax-Copy runs without elevation. Such operations — and moves whose originals need elevation
+  to delete — now stay with Explorer and its permission prompt.
+- "Neuer Auftrag…" refuses such a target with an explanation; the error list explains "Zugriff verweigert" there.
+
 ## 0.1.2 — 2026-09-28
 
 - Fixed: closing the window crashed the app (0.1.1). A layout pass after the window closed touched the closed

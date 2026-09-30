@@ -32,6 +32,7 @@
   <data name="EmptyNoIntegration" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert. Installieren Sie Nax-Copy neu, damit es Kopieren und Einfügen übernimmt.</value></data>
   <data name="EmptyTitle.Text" xml:space="preserve"><value>Keine Kopieraufträge</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Liste kopieren</value></data>
+  <data name="ErrorsNeedAdmin" xml:space="preserve"><value>In dieses Ziel dürfen nur Administratoren schreiben, und Nax-Copy läuft ohne Administratorrechte. Kopieren Sie dorthin mit dem Explorer, der dafür um Erlaubnis fragt — solche Ziele überlässt Nax-Copy dem Explorer ab jetzt von selbst.</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="NewJobAddFiles.Content" xml:space="preserve"><value>Dateien hinzufügen…</value></data>
@@ -41,6 +42,7 @@
   <data name="NewJobDestination.Text" xml:space="preserve"><value>Wohin</value></data>
   <data name="NewJobDestinationBox.PlaceholderText" xml:space="preserve"><value>Zielordner, z. B. D:\Sicherung</value></data>
   <data name="NewJobDestinationIsFile" xml:space="preserve"><value>Das ist eine Datei, kein Ordner.</value></data>
+  <data name="NewJobDestinationNeedsAdmin" xml:space="preserve"><value>In diesen Ordner dürfen nur Administratoren schreiben, und Nax-Copy läuft ohne Administratorrechte. Kopieren Sie dorthin mit dem Explorer, der dafür um Erlaubnis fragt.</value></data>
   <data name="NewJobDestinationNotFull" xml:space="preserve"><value>Bitte einen vollständigen Pfad angeben, z. B. D:\Sicherung.</value></data>
   <data name="NewJobDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="NewJobDialog.PrimaryButtonText" xml:space="preserve"><value>Starten</value></data>

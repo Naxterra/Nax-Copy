@@ -36,6 +36,8 @@ S = {
     "NewJobBrowse.Content": ("Browse…", "Durchsuchen…"),
     "NewJobDestinationNotFull": ("Enter a full path, e.g. D:\\Backup.", "Bitte einen vollständigen Pfad angeben, z. B. D:\\Sicherung."),
     "NewJobDestinationIsFile": ("That is a file, not a folder.", "Das ist eine Datei, kein Ordner."),
+    "NewJobDestinationNeedsAdmin": ("Windows only lets administrators write to this folder, and Nax-Copy runs without administrator rights. Copy there with Explorer, which asks for permission.",
+                                    "In diesen Ordner dürfen nur Administratoren schreiben, und Nax-Copy läuft ohne Administratorrechte. Kopieren Sie dorthin mit dem Explorer, der dafür um Erlaubnis fragt."),
     "NewJobModeCopy": ("Copy", "Kopieren"),
     "NewJobModeMove": ("Move", "Verschieben"),
     "NewJobDropCaption": ("Add to job", "Zum Auftrag hinzufügen"),
@@ -96,6 +98,8 @@ S = {
     "CloseRunningKeep": ("Keep running", "Weiterlaufen lassen"),
     "ErrorsTitle": ("{0} errors", "{0} Fehler"),
     "ErrorsTitleOne": ("{0} error", "{0} Fehler"),
+    "ErrorsNeedAdmin": ("Only administrators may write to this destination, and Nax-Copy runs without administrator rights. Copy there with Explorer, which asks for permission — from now on Nax-Copy leaves such targets to Explorer by itself.",
+                        "In dieses Ziel dürfen nur Administratoren schreiben, und Nax-Copy läuft ohne Administratorrechte. Kopieren Sie dorthin mit dem Explorer, der dafür um Erlaubnis fragt — solche Ziele überlässt Nax-Copy dem Explorer ab jetzt von selbst."),
     "ErrorsCopy": ("Copy list", "Liste kopieren"),
     "Close": ("Close", "Schließen"),
 
