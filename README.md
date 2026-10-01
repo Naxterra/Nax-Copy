@@ -116,8 +116,13 @@ published, attaches the MSI, a portable zip (app + CLI, no Explorer takeover) an
 Pitfalls:
 - The CLI is `nxcopy.exe`, not `naxcopy.exe`: file names are case-insensitive, and in the shared install folder it
   overwrote `NaxCopy.exe`/`.dll`. `Build-NaxCopy.ps1` now checks that `NaxCopy.exe` is the app.
-- Explorer keeps `NaxCopyShell.dll` loaded, so upgrading the installed version needs Explorer restarted (Restart
-  Manager offers it) or a reboot. For development, `Register-Shell.ps1` copies the DLL to a new timestamped file each time.
+- Explorer keeps `NaxCopyShell.dll` loaded. Never let an installer close Explorer: in 0.1.4 the Restart Manager
+  option "close applications" shut down the shell but couldn't restart it (elevated installer vs. the user's
+  Explorer: "Application SID does not match Conductor SID") — no taskbar until explorer.exe was killed and restarted.
+  Since 0.1.5: Restart Manager disabled, no FilesInUse dialog (ICE20 suppressed), `REBOOT=ReallySuppress`, and
+  `MajorUpgrade` after `InstallExecute`, so the old version's removal doesn't delete the shared DLL. Keep component
+  GUIDs stable (especially `ExplorerHandler`), or the old version's removal will delete files again. A DLL in use is
+  replaced at the next restart. For development, `Register-Shell.ps1` copies the DLL to a new timestamped file each time.
 - Don't test the Explorer takeover with simulated keystrokes while someone uses the PC: when the Explorer window
   doesn't get the foreground, Ctrl+V lands in whatever app is active. Use the shell API (`InvokeVerb('paste')`)
   in a process that stays alive long enough for the DLL's background thread.

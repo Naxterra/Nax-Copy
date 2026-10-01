@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5 — 2026-10-01
+
+- Fixed: updating could take Explorer down. Up to 0.1.4 the installer let Windows offer to close Explorer (which
+  holds the Nax-Copy DLL); choosing that left Explorer without a taskbar, because an installer running as
+  administrator can't restart the user's Explorer. Now the installer never offers to close anything: the new version
+  is installed before the old one is removed (so the DLL in use is never deleted), and a file in use is replaced at
+  the next restart, without a dialog or a restart prompt. This already applies to the update from 0.1.4.
+
 ## 0.1.4 — 2026-10-01
 
 - Nax-Copy replaces Explorer's copy completely again: targets that need administrator rights (C:\Program Files …)
