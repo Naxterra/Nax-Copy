@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7 — 2026-10-03
+
+- Nax-Copy also takes over deleting from the Recycle Bin: "Papierkorb leeren" and deleting items there. Each item's
+  content and its Recycle Bin record are removed; the job card says "aus dem Papierkorb (D:)". For comparison,
+  Explorer emptied 38,468 items (153 GB) at 362 items/s.
+
 ## 0.1.6 — 2026-10-02
 
 - Nax-Copy takes over permanent deletes of folders in Explorer: Shift+Del, and folders too big for the Recycle Bin

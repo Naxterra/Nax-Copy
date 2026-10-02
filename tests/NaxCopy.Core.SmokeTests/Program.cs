@@ -352,6 +352,18 @@ try
     }
     Check(File.Exists(Path.Combine(notEmpty, "keep.txt")) && result.Notes.Count == 1, $"delete: a folder that still has files is left in place ({result.Notes.FirstOrDefault()})");
 
+    // Recycle Bin item: content ($R…) and then its record ($I…); other items' records stay
+    var fakeBin = Path.Combine(root, "$RECYCLE.BIN", "S-1-5-21-test");
+    Directory.CreateDirectory(Path.Combine(fakeBin, "$RTEST01", "inner"));
+    File.WriteAllText(Path.Combine(fakeBin, "$RTEST01", "inner", "a.txt"), "a");
+    File.WriteAllText(Path.Combine(fakeBin, "$ITEST01"), "record");
+    File.WriteAllText(Path.Combine(fakeBin, "$IOTHER2"), "someone else's record");
+    Check(CopyJob.RecycleBinRecord(Path.Combine(fakeBin, "$RTEST01")) == Path.Combine(fakeBin, "$ITEST01") && CopyJob.RecycleBinRecord(Path.Combine(root, "plain", "$Rnot")) is null,
+        "recycle bin: record path of a bin item, none elsewhere");
+    result = await new CopyJob(new CopyRequest([Path.Combine(fakeBin, "$RTEST01")], "", CopyMode.Delete)).RunAsync();
+    Check(result.Failures.Count == 0 && !Directory.Exists(Path.Combine(fakeBin, "$RTEST01")) && !File.Exists(Path.Combine(fakeBin, "$ITEST01")) && File.Exists(Path.Combine(fakeBin, "$IOTHER2")),
+        "recycle bin: content and its record are removed, nothing else");
+
     // Cross-volume move: copy, verify, delete source
     if (otherRoot is not null)
     {

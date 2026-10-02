@@ -45,6 +45,8 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
             var from = Job.Request.Destination.Length > 0
                 ? Job.Request.Destination
                 : Path.GetDirectoryName(Job.Request.Sources[0].TrimEnd('\\')) ?? Job.Request.Sources[0];
+            if (CopyJob.RecycleBinRecord(Job.Request.Sources[0]) is not null)
+                from = L.Format("FromRecycleBin", Path.GetPathRoot(Job.Request.Sources[0])?.TrimEnd('\\'));
             Title = p.TotalFiles > 0
                 ? L.Plural("TitleDeleteCount", p.TotalFiles, N(p.TotalFiles), ByteFormat.Format(Job.Job.DeleteBytes), from)
                 : L.Plural("TitleDelete", Job.Request.Sources.Count, N(Job.Request.Sources.Count), from);

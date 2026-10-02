@@ -37,6 +37,7 @@
   <data name="ErrorsCopy" xml:space="preserve"><value>Copy list</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
+  <data name="FromRecycleBin" xml:space="preserve"><value>the Recycle Bin ({0})</value></data>
   <data name="OpenTargetButton.Content" xml:space="preserve"><value>Open destination</value></data>
   <data name="Pause" xml:space="preserve"><value>Pause</value></data>
   <data name="PolicyAsk" xml:space="preserve"><value>Ask</value></data>
@@ -64,7 +65,7 @@
   <data name="SettingsClose.Header" xml:space="preserve"><value>Close the window when all jobs finished without errors</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>When a file already exists</value></data>
   <data name="SettingsDelete.Header" xml:space="preserve"><value>Take over permanent deleting of folders in Explorer</value></data>
-  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Shift+Del, and folders too big for the Recycle Bin. Deleting to the Recycle Bin stays with Explorer. Takes effect immediately.</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Shift+Del, folders too big for the Recycle Bin, and emptying the Recycle Bin. Deleting to the Recycle Bin stays with Explorer. Takes effect immediately.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Settings</value></data>

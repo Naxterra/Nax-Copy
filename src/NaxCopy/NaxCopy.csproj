@@ -8,7 +8,7 @@
     <AssemblyName>NaxCopy</AssemblyName>
     <Product>Nax-Copy</Product>
     <Description>Fast copy and move for Windows Explorer</Description>
-    <Version>0.1.6</Version>
+    <Version>0.1.7</Version>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- x64 only: the installer and every published build target 64-bit Windows. -->

@@ -37,6 +37,7 @@
   <data name="ErrorsCopy" xml:space="preserve"><value>Liste kopieren</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
+  <data name="FromRecycleBin" xml:space="preserve"><value>dem Papierkorb ({0})</value></data>
   <data name="OpenTargetButton.Content" xml:space="preserve"><value>Ziel öffnen</value></data>
   <data name="Pause" xml:space="preserve"><value>Pausieren</value></data>
   <data name="PolicyAsk" xml:space="preserve"><value>Fragen</value></data>
@@ -64,7 +65,7 @@
   <data name="SettingsClose.Header" xml:space="preserve"><value>Fenster schließen, wenn alle Aufträge fehlerfrei fertig sind</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>Wenn eine Datei bereits existiert</value></data>
   <data name="SettingsDelete.Header" xml:space="preserve"><value>Endgültiges Löschen von Ordnern im Explorer übernehmen</value></data>
-  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf und Ordner, die zu groß für den Papierkorb sind. Löschen in den Papierkorb bleibt beim Explorer. Gilt sofort.</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf, Ordner, die zu groß für den Papierkorb sind, und Leeren des Papierkorbs. Löschen in den Papierkorb bleibt beim Explorer. Gilt sofort.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Speichern</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Einstellungen</value></data>

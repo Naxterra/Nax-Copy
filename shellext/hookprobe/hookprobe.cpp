@@ -58,6 +58,27 @@ static DWORD ConfiguredAnswer(const wchar_t* name)
     return value;
 }
 
+// A Recycle Bin content folder (...\$RECYCLE.BIN\<SID>\$Rxxxxxx) whose $I record names a naxhookprobe* folder.
+static bool BinItemOfProbe(const wchar_t* path)
+{
+    const wchar_t* name = PathFindFileNameW(path);
+    if (!StrStrIW(path, L"\\$RECYCLE.BIN\\") || _wcsnicmp(name, L"$R", 2) != 0)
+        return false;
+    wchar_t info[MAX_PATH];
+    if (wcscpy_s(info, path) != 0)
+        return false;
+    info[name - path + 1] = L'I'; // $Rxxxxxx -> $Ixxxxxx
+    HANDLE file = CreateFileW(info, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    BYTE data[2048] = {};
+    DWORD read = 0;
+    ReadFile(file, data, sizeof(data) - 2, &read, nullptr);
+    CloseHandle(file);
+    // Version 2 record: 8 header, 8 size, 8 deletion time, 4 path length, then the original path (UTF-16).
+    return read > 28 && StrStrIW(reinterpret_cast<const wchar_t*>(data + 28), L"naxhookprobe") != nullptr;
+}
+
 // True when the folder directly above path is named naxhookprobe*.
 static bool ParentIsProbe(const wchar_t* path)
 {
@@ -105,6 +126,8 @@ public:
             answer = ConfiguredAnswer(L"HookProbeAnswer");
         else if (func == FO_DELETE && source && ParentIsProbe(source))
             answer = ConfiguredAnswer(L"HookProbeChildAnswer");
+        else if (func == FO_DELETE && source && BinItemOfProbe(source))
+            answer = ConfiguredAnswer(L"HookProbeBinAnswer");
         Log(L"CopyCallback %s flags=0x%X hwnd=%p src=\"%s\" srcAttr=0x%X dst=\"%s\" dstAttr=0x%X -> %u",
             func <= 4 ? names[func] : L"?", flags, window, source ? source : L"", sourceAttributes,
             destination ? destination : L"", destinationAttributes, answer);

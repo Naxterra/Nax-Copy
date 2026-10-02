@@ -16,6 +16,8 @@
 //   - Too big for the Recycle Bin: the top folder arrives with FOF_ALLOWUNDO *before* Explorer asks; after "Yes" its
 //     subfolders arrive (Explorer recursing = deleting permanently), after "No" nothing. Those subfolders are taken
 //     over; Explorer deletes the folder's own files and leaves the folder, which Nax-Copy removes once it is empty.
+//   - Recycle Bin (delete an item there, or "Empty Recycle Bin"): each item's content folder X:\$RECYCLE.BIN\<SID>\$R…
+//     arrives without FOF_ALLOWUNDO -> taken over; Nax-Copy also deletes its $I… record. Declined, Explorer keeps both.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -406,6 +408,18 @@ bool DeleteProcessAllowed()
     return !test.empty() && _wcsicmp(name, test.c_str()) == 0;
 }
 
+// X:\$RECYCLE.BIN\<SID>\$Rxxxxxx: the content of one Recycle Bin item (its record is the $Ixxxxxx next to it).
+bool IsRecycleBinItem(const std::wstring& path)
+{
+    std::wstring parent = path;
+    PathRemoveFileSpecW(parent.data());
+    parent.resize(wcslen(parent.c_str()));
+    std::wstring grandParent = parent;
+    PathRemoveFileSpecW(grandParent.data());
+    grandParent.resize(wcslen(grandParent.c_str()));
+    return _wcsnicmp(PathFindFileNameW(path.c_str()), L"$R", 2) == 0 && _wcsicmp(PathFindFileNameW(grandParent.c_str()), L"$RECYCLE.BIN") == 0;
+}
+
 bool IsVolumeRoot(const std::wstring& path)
 {
     std::wstring withSlash = path.back() == L'\\' ? path : path + L"\\";
@@ -420,8 +434,11 @@ UINT DecideDelete(HWND window, UINT flags, const wchar_t* source, DWORD attribut
     std::wstring above = KeptFolderAbove(window, path);
     bool recycling = (flags & FOF_ALLOWUNDO) && above.empty(); // Explorer recurses only when it deletes permanently
     bool folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    // Inside the Recycle Bin only whole items, never something within one.
+    bool inRecycleBin = StrStrIW(path.c_str(), L"\\$Recycle.Bin\\") != nullptr;
+    bool binItem = inRecycleBin && above.empty() && IsRecycleBinItem(path);
     if (recycling || !folder || !IntegrationEnabled() || !RegistrySwitch(L"DeleteIntegration") || AppPath().empty()
-        || OperationFailed(window) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || StrStrIW(path.c_str(), L"\\$Recycle.Bin\\"))
+        || OperationFailed(window) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || (inRecycleBin && !binItem))
     {
         Keep(window, path);
         Log(L"delete left to Explorer: \"%s\" flags=0x%X recycling=%d", path.c_str(), flags, recycling);

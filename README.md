@@ -84,8 +84,12 @@ rest of the operation continues. Behaviour verified with `shellext/hookprobe` (2
 - Too big for the Recycle Bin: the top folder arrives with FOF_ALLOWUNDO *before* Explorer asks; only after "Ja" do
   its subfolders arrive (Explorer recursing = deleting permanently). The hook takes those over; Explorer deletes the
   folder's own files and leaves the folder, which the job removes once it is empty.
+- Recycle Bin (delete an item there, or "Empty Recycle Bin", 0.1.7): each item's content folder
+  `X:\$RECYCLE.BIN\<SID>\$R…` arrives without FOF_ALLOWUNDO → taken over; the job then deletes its record `$I…`
+  (without it the record stays as an invisible orphan). Declined, Explorer keeps both. Nothing *inside* an item is
+  taken over. Bin items that are files never reach a copy hook and stay with Explorer.
 - Only in explorer.exe and only for operations with a window: other programs that delete through the shell expect the
-  folder to be gone when the call returns. Real folders on local drives only; never a drive root or the Recycle Bin.
+  folder to be gone when the call returns. Real folders on local drives only; never a drive root.
 - The app collects what arrives within 400 ms into one job per parent folder. Deletes use their own magic `NXC2`:
   0.1.5 and older read any mode but 1 as a copy, so they must refuse a delete (then Explorer deletes itself).
 
@@ -154,6 +158,8 @@ Pitfalls:
   replaced at the next restart. For development, `Register-Shell.ps1` copies the DLL to a new timestamped file each time.
 - Never `New-Item HKCU:\Software\NaxCopy -Force`: on an existing registry key it recreates the key and wipes its values
   and subkeys (it deleted the dev AppPath in a test, and the installer's `Installer\StartMenuShortcut` key path).
+- Explorer reads CopyHookHandlers once, when it starts: after the first install of the hook (0.1.6), the takeover
+  started only after an Explorer restart.
 - Testing the copy hook outside Explorer: `HKCU\Software\NaxCopy\DeleteHookTestProcess` = the test exe's file name.
   The shell's "permanently delete?" dialog can't be pressed through UI Automation (its buttons are plain panes); use
   FOF_NOCONFIRMATION with the progress window instead. The "too big for the Recycle Bin" question has real buttons.

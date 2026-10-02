@@ -51,6 +51,28 @@ public sealed unsafe partial class CopyJob
 
         if (!cancellationToken.IsCancellationRequested && request.Destination.Length > 0)
             RemoveFolderLeftByExplorer(request.Destination, cancellationToken);
+
+        // Recycle Bin items: once the content ($R…) is gone, its record ($I…) goes too, or it stays as an orphan.
+        foreach (var source in request.Sources)
+        {
+            if (RecycleBinRecord(source) is { } record && !Path.Exists(source) && File.Exists(record))
+            {
+                var code = DeleteOnce(new DeleteEntry(record, 0, FileAttributes.Normal));
+                if (code is not (0 or Win32.ErrorFileNotFound))
+                    _notes.Add($"Could not remove the Recycle Bin record {record}: {new Win32Exception(code).Message}");
+            }
+        }
+    }
+
+    /// <summary>X:\$RECYCLE.BIN\&lt;SID&gt;\$Ixxxxxx for the content folder X:\$RECYCLE.BIN\&lt;SID&gt;\$Rxxxxxx, else null.</summary>
+    public static string? RecycleBinRecord(string path)
+    {
+        var name = Path.GetFileName(path.TrimEnd('\\'));
+        var parent = Path.GetDirectoryName(path.TrimEnd('\\'));
+        if (!name.StartsWith("$R", StringComparison.OrdinalIgnoreCase) || parent is null
+            || !string.Equals(Path.GetFileName(Path.GetDirectoryName(parent)), "$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return Path.Combine(parent, "$I" + name[2..]);
     }
 
     /// <summary>
