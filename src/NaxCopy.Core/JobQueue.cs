@@ -67,6 +67,15 @@ public sealed class JobQueue
     /// <summary>Queues the failed files of a finished job again. Targets left by a failed attempt are overwritten.</summary>
     public QueuedJob? EnqueueRetry(QueuedJob finished, CopyOptions options)
     {
+        if (finished.Request.Mode == CopyMode.Delete)
+        {
+            // Deleting again what is still there retries exactly the items that failed.
+            var remaining = finished.Request.Sources.Where(Path.Exists).ToList();
+            if (remaining.Count == 0 || finished.Result is not { Failures.Count: > 0 })
+                return null;
+            var request = finished.Request with { Sources = remaining };
+            return Add(request, new CopyJob(request, options), isRetry: true);
+        }
         if (finished.Job.Plan is not { } plan || finished.Result is not { Failures.Count: > 0 } result)
             return null;
         options.Conflict = ConflictPolicy.Overwrite;
@@ -95,7 +104,8 @@ public sealed class JobQueue
     private QueuedJob Add(CopyRequest request, CopyJob job, bool isRetry)
     {
         var volumes = new List<VolumeMedia>();
-        foreach (var path in request.Sources.Take(1).Append(ExistingAncestor(request.Destination)))
+        var paths = request.Mode == CopyMode.Delete ? request.Sources.Take(1) : request.Sources.Take(1).Append(ExistingAncestor(request.Destination));
+        foreach (var path in paths)
         {
             try
             {

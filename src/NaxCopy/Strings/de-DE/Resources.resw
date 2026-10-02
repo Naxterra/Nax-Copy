@@ -8,7 +8,7 @@
   <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Erledigte aus Liste entfernen</value></data>
   <data name="ClearFinishedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Nimmt alle erledigten Aufträge aus der Liste. Die kopierten Dateien bleiben erhalten.</value></data>
   <data name="Close" xml:space="preserve"><value>Schließen</value></data>
-  <data name="CloseRunningBody" xml:space="preserve"><value>Beim Schließen werden sie abgebrochen. Bereits kopierte Dateien bleiben erhalten, eine halb kopierte Datei wird entfernt.</value></data>
+  <data name="CloseRunningBody" xml:space="preserve"><value>Beim Schließen werden sie abgebrochen. Bereits kopierte Dateien bleiben erhalten, eine halb kopierte Datei wird entfernt. Bereits Gelöschtes bleibt gelöscht.</value></data>
   <data name="CloseRunningConfirm" xml:space="preserve"><value>Aufträge abbrechen und schließen</value></data>
   <data name="CloseRunningKeep" xml:space="preserve"><value>Weiterlaufen lassen</value></data>
   <data name="CloseRunningTitle" xml:space="preserve"><value>Es laufen noch Aufträge</value></data>
@@ -22,6 +22,8 @@
   <data name="ConflictTarget" xml:space="preserve"><value>Vorhanden</value></data>
   <data name="ConflictTitle" xml:space="preserve"><value>Datei existiert bereits</value></data>
   <data name="DoneCopied" xml:space="preserve"><value>{0} kopiert</value></data>
+  <data name="DoneDeleteTime" xml:space="preserve"><value>{0} freigegeben in {1} ({2} Elemente/s)</value></data>
+  <data name="DoneDeleted" xml:space="preserve"><value>{0} gelöscht</value></data>
   <data name="DoneMoved" xml:space="preserve"><value>{0} verschoben</value></data>
   <data name="DoneSkipped" xml:space="preserve"><value>{0} übersprungen</value></data>
   <data name="DoneTime" xml:space="preserve"><value>{0} in {1} ({2}/s)</value></data>
@@ -29,9 +31,9 @@
   <data name="ElevationDeclined" xml:space="preserve"><value>Braucht Administratorrechte, die nicht erteilt wurden. Es wurde nichts kopiert — „Fehlgeschlagene wiederholen“ fragt erneut.</value></data>
   <data name="ElevationFailed" xml:space="preserve"><value>Braucht Administratorrechte, aber Nax-Copy konnte nicht mit Administratorrechten gestartet werden: {0}</value></data>
   <data name="EmptyIntegrationOff" xml:space="preserve"><value>Die Übernahme im Explorer ist in den Einstellungen ausgeschaltet; der Explorer kopiert wie gewohnt.</value></data>
-  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Kopieren, Ausschneiden, Einfügen und Ziehen im Explorer wie gewohnt — Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks bleibt beim Explorer, weil es sofort geht.</value></data>
+  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Kopieren, Ausschneiden, Einfügen, Ziehen und endgültig Löschen (Umschalt+Entf) im Explorer wie gewohnt — Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks und Löschen in den Papierkorb bleiben beim Explorer, weil sie sofort gehen.</value></data>
   <data name="EmptyNoIntegration" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert. Installieren Sie Nax-Copy neu, damit es Kopieren und Einfügen übernimmt.</value></data>
-  <data name="EmptyTitle.Text" xml:space="preserve"><value>Keine Kopieraufträge</value></data>
+  <data name="EmptyTitle.Text" xml:space="preserve"><value>Keine Aufträge</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Liste kopieren</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
@@ -47,6 +49,9 @@
   <data name="ProgressErrorsOne" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="ProgressFiles" xml:space="preserve"><value>{0} von {1} Dateien</value></data>
   <data name="ProgressFilesOne" xml:space="preserve"><value>{0} von {1} Datei</value></data>
+  <data name="ProgressItemSpeed" xml:space="preserve"><value>{0} Elemente/s</value></data>
+  <data name="ProgressItems" xml:space="preserve"><value>{0} von {1} Elementen</value></data>
+  <data name="ProgressItemsOne" xml:space="preserve"><value>{0} von {1} Element</value></data>
   <data name="ProgressRemaining" xml:space="preserve"><value>noch {0}</value></data>
   <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} Dateien/s</value></data>
   <data name="ProgressSpeedBytes" xml:space="preserve"><value>{0}/s</value></data>
@@ -58,6 +63,8 @@
   <data name="SettingsButton.Content" xml:space="preserve"><value>Einstellungen</value></data>
   <data name="SettingsClose.Header" xml:space="preserve"><value>Fenster schließen, wenn alle Aufträge fehlerfrei fertig sind</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>Wenn eine Datei bereits existiert</value></data>
+  <data name="SettingsDelete.Header" xml:space="preserve"><value>Endgültiges Löschen von Ordnern im Explorer übernehmen</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf und Ordner, die zu groß für den Papierkorb sind. Löschen in den Papierkorb bleibt beim Explorer. Gilt sofort.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Speichern</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Einstellungen</value></data>
@@ -89,6 +96,10 @@
   <data name="TitleCopyCount" xml:space="preserve"><value>{0} Dateien ({1}) nach {2} kopieren</value></data>
   <data name="TitleCopyCountOne" xml:space="preserve"><value>{0} Datei ({1}) nach {2} kopieren</value></data>
   <data name="TitleCopyOne" xml:space="preserve"><value>{0} Element nach {1} kopieren</value></data>
+  <data name="TitleDelete" xml:space="preserve"><value>{0} Elemente aus {1} löschen</value></data>
+  <data name="TitleDeleteCount" xml:space="preserve"><value>{0} Elemente ({1}) aus {2} löschen</value></data>
+  <data name="TitleDeleteCountOne" xml:space="preserve"><value>{0} Element ({1}) aus {2} löschen</value></data>
+  <data name="TitleDeleteOne" xml:space="preserve"><value>{0} Element aus {1} löschen</value></data>
   <data name="TitleElevated" xml:space="preserve"><value>Nax-Copy (Administrator)</value></data>
   <data name="TitleMove" xml:space="preserve"><value>{0} Elemente nach {1} verschieben</value></data>
   <data name="TitleMoveCount" xml:space="preserve"><value>{0} Dateien ({1}) nach {2} verschieben</value></data>

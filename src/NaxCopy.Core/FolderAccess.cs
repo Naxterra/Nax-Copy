@@ -42,8 +42,13 @@ public static class FolderAccess
         return !handle.IsInvalid;
     }
 
-    /// <summary>A job that only an elevated Nax-Copy can do: the target isn't writable, or a move's originals can't be deleted.</summary>
+    /// <summary>
+    /// A job that only an elevated Nax-Copy can do: the target isn't writable, a move's originals can't be deleted,
+    /// or the items of a delete can't be.
+    /// </summary>
     public static bool NeedsElevation(CopyRequest request) =>
-        !CanCreateIn(request.Destination)
+        request.Mode == CopyMode.Delete
+            ? request.Sources.Any(static source => Path.Exists(source) && !CanDelete(source))
+            : !CanCreateIn(request.Destination)
         || (request.Mode == CopyMode.Move && request.Sources.Any(static source => !CanDelete(source)));
 }

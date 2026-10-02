@@ -67,6 +67,20 @@ public static class SettingsStore
         }
     }
 
+    /// <summary>
+    /// Per-user switch read by the copy hook on every delete (HKCU\Software\NaxCopy\DeleteIntegration): take over
+    /// permanent deletes of folders. Only acts while <see cref="ExplorerIntegration"/> is on too.
+    /// </summary>
+    public static bool DeleteIntegration
+    {
+        get => Registry.CurrentUser.OpenSubKey(RegistryKey)?.GetValue("DeleteIntegration") is not int value || value != 0;
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistryKey);
+            key.SetValue("DeleteIntegration", value ? 1 : 0, RegistryValueKind.DWord);
+        }
+    }
+
     /// <summary>Whether the Explorer handler is registered at all (by the installer in HKLM, or for development in HKCU).</summary>
     public static bool ExplorerHandlerInstalled =>
         Registry.ClassesRoot.OpenSubKey(@"Directory\shellex\DragDropHandlers\NaxCopy") is not null;

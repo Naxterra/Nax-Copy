@@ -62,6 +62,18 @@
         <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{71612210-29A3-46FA-A753-437108CA15B9}" Value="Nax-Copy" Type="string" />
       </Component>
 
+      <!--
+        Permanent deletes (0.1.6): a copy hook in the same DLL. Its own component, so the ExplorerHandler component
+        stays exactly as it was (stable GUIDs keep upgrades from deleting the shared DLL).
+      -->
+      <Component Id="ExplorerDeleteHook" Directory="INSTALLFOLDER" Guid="{D5CA69BA-A56A-442E-8BE9-CACA662F60B7}" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}" Value="Nax-Copy delete hook" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}\InprocServer32" Value="[INSTALLFOLDER]NaxCopyShell.dll" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shellex\CopyHookHandlers\NaxCopy" Value="{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}" Value="Nax-Copy delete hook" Type="string" />
+      </Component>
+
       <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="{9A3C12EB-4A55-414F-AD71-B7A4D85F8D04}">
         <Shortcut
             Id="NaxCopyStartMenuShortcut"

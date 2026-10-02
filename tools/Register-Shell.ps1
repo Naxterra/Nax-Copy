@@ -7,11 +7,14 @@ param([string]$AppPath, [switch]$Unregister)
 $ErrorActionPreference = 'Stop'
 
 $clsid = '{71612210-29A3-46FA-A753-437108CA15B9}'
+$hookClsid = '{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}' # copy hook for permanent deletes, same DLL
 $classes = 'HKCU:\Software\Classes'
 $types = 'Directory', 'Drive', 'Folder'
 
 foreach ($type in $types) { Remove-Item "$classes\$type\shellex\DragDropHandlers\NaxCopy" -ErrorAction SilentlyContinue }
 Remove-Item "$classes\CLSID\$clsid" -Recurse -ErrorAction SilentlyContinue
+Remove-Item "$classes\Directory\shellex\CopyHookHandlers\NaxCopy" -ErrorAction SilentlyContinue
+Remove-Item "$classes\CLSID\$hookClsid" -Recurse -ErrorAction SilentlyContinue
 Remove-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -ErrorAction SilentlyContinue
 if ($Unregister) { 'Nax-Copy Explorer handler unregistered (HKCU).'; return }
 if (-not $AppPath -or -not (Test-Path $AppPath)) { throw "-AppPath must point to an existing executable." }
@@ -25,6 +28,9 @@ Copy-Item $built $dll
 New-Item "$classes\CLSID\$clsid" -Force -Value 'Nax-Copy Explorer integration' | Out-Null
 (New-Item "$classes\CLSID\$clsid\InprocServer32" -Force -Value $dll).SetValue('ThreadingModel', 'Apartment')
 foreach ($type in $types) { New-Item "$classes\$type\shellex\DragDropHandlers\NaxCopy" -Force -Value $clsid | Out-Null }
-New-Item 'HKCU:\Software\NaxCopy' -Force | Out-Null
+New-Item "$classes\CLSID\$hookClsid" -Force -Value 'Nax-Copy delete hook' | Out-Null
+(New-Item "$classes\CLSID\$hookClsid\InprocServer32" -Force -Value $dll).SetValue('ThreadingModel', 'Apartment')
+New-Item "$classes\Directory\shellex\CopyHookHandlers\NaxCopy" -Force -Value $hookClsid | Out-Null
+if (-not (Test-Path 'HKCU:\Software\NaxCopy')) { New-Item 'HKCU:\Software\NaxCopy' | Out-Null } # never -Force: it wipes the key
 Set-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -Value (Resolve-Path $AppPath).Path
 "Registered $dll -> $AppPath"

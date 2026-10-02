@@ -10,8 +10,9 @@ namespace NaxCopy.Core;
 /// One copy or move: plans the work, creates the folder tree, then copies files on dedicated threads.
 /// Small files run many at a time (their cost is per-file latency, not bandwidth); large files run few at a time
 /// with CopyFile2 progress callbacks. Errors are collected and the job carries on.
+/// A <see cref="CopyMode.Delete"/> request runs the delete engine instead (CopyJob.Delete.cs).
 /// </summary>
-public sealed unsafe class CopyJob
+public sealed unsafe partial class CopyJob
 {
     private readonly ManualResetEventSlim _running = new(true);
     private readonly SemaphoreSlim _conflictGate = new(1, 1);
@@ -78,6 +79,13 @@ public sealed unsafe class CopyJob
         try
         {
             Progress.State = JobState.Planning;
+            if (Request is { Mode: CopyMode.Delete })
+            {
+                RunDelete(cancellationToken);
+                Progress.State = cancellationToken.IsCancellationRequested ? JobState.Cancelled : JobState.Completed;
+                return Result();
+            }
+
             Plan ??= CopyPlanner.Plan(Request!, cancellationToken);
             var plan = Plan;
             foreach (var problem in plan.Problems)
@@ -156,7 +164,7 @@ public sealed unsafe class CopyJob
         Interlocked.Read(ref Progress.BytesCopied),
         Progress.Clock.Elapsed,
         [.. _failures],
-        Plan?.Notes ?? []);
+        Plan?.Notes ?? _notes);
 
     /// <summary>Runs lists[i] on counts[i] threads each, all lists at the same time, and waits for all of them.</summary>
     private void RunWorkers(List<PlannedFile>[] lists, params int[] counts)

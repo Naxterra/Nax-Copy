@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.6 — 2026-10-02
+
+- Nax-Copy takes over permanent deletes of folders in Explorer: Shift+Del, and folders too big for the Recycle Bin
+  (after Explorer's own "delete permanently?" question). Deleting to the Recycle Bin stays with Explorer, so it can
+  still be undone. Switch: Settings → "Endgültiges Löschen von Ordnern im Explorer übernehmen".
+- The delete runs on parallel workers, shows progress like a copy job (items, items/s, time left), can be paused and
+  cancelled, lists what couldn't be deleted (e.g. a file in use) and retries it. Junctions and links are removed,
+  never followed; a drive's root folder is never deleted. Folders that need administrator rights go through UAC.
+- Note: Bitdefender checks every file an unsigned program deletes, one at a time (~400 files/s for the whole PC).
+  Nax-Copy is only faster than Explorer when it is excluded as a process (On-access, ATC/IDS, Ransomware remediation).
+- `nxcopy delete <path>…` in the command-line tool.
+
 ## 0.1.5 — 2026-10-01
 
 - Fixed: updating could take Explorer down. Up to 0.1.4 the installer let Windows offer to close Explorer (which

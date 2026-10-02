@@ -65,7 +65,10 @@ public static class ElevatedJob
         try
         {
             var payload = JsonSerializer.Deserialize<Payload>(bytes);
-            return payload is null || payload.Sources.Count == 0 || !Path.IsPathFullyQualified(payload.Destination)
+            var destinationValid = payload?.Mode == CopyMode.Delete
+                ? payload.Destination.Length == 0 || Path.IsPathFullyQualified(payload.Destination)
+                : payload is not null && Path.IsPathFullyQualified(payload.Destination);
+            return payload is null || payload.Sources.Count == 0 || !destinationValid || !payload.Sources.All(Path.IsPathFullyQualified)
                 ? null
                 : new HandoffRequest(payload.Mode, payload.Destination, payload.Sources);
         }

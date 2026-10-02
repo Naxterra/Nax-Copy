@@ -230,6 +230,8 @@ try
     Check(!FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(undeletable, "locked.txt")], Path.Combine(root, "anywhere"), CopyMode.Copy)), "no elevation: copying a protected file to a writable folder");
     Check(FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(undeletable, "locked.txt")], Path.Combine(root, "anywhere"), CopyMode.Move)), "elevation: moving a file the user may not delete");
     Check(FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(src, "big.bin")], denied, CopyMode.Copy)), "elevation: target the user may not write to");
+    Check(FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(undeletable, "locked.txt")], "", CopyMode.Delete)), "elevation: deleting a file the user may not delete");
+    Check(!FolderAccess.NeedsElevation(new CopyRequest([Path.Combine(src, "big.bin"), Path.Combine(root, "gone-already")], "", CopyMode.Delete)), "no elevation: deleting own files (and ones already gone)");
     foreach (var (path, isDirectory) in new[] { (Path.Combine(undeletable, "locked.txt"), false), (undeletable, true) })
     {
         // Lift the deny rules again so the test folder can be deleted.
@@ -260,6 +262,17 @@ try
     var sent = new HandoffRequest(CopyMode.Move, @"D:\Ziel mit Ümlaut", [@"C:\a.txt", @"C:\Ordner\b", new string('x', 300)]);
     var parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(sent).AsSpan(4));
     Check(parsed.Mode == sent.Mode && parsed.Destination == sent.Destination && parsed.Sources.SequenceEqual(sent.Sources), "hand-off message round-trips");
+    var deleteSent = new HandoffRequest(CopyMode.Delete, "", [@"D:\Data\Ordner"]);
+    parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(deleteSent).AsSpan(4));
+    Check(parsed.Mode == CopyMode.Delete && parsed.Destination == "" && parsed.Sources.SequenceEqual(deleteSent.Sources), "hand-off: delete (mode 2) round-trips");
+    var deleteBytes = HandoffProtocol.Serialize(deleteSent);
+    Check(BitConverter.ToUInt32(deleteBytes, 4) == HandoffProtocol.MagicDelete, "hand-off: a delete goes out as NXC2, which 0.1.5 and older refuse");
+    BitConverter.GetBytes(HandoffProtocol.Magic).CopyTo(deleteBytes, 4);
+    var mislabelled = false;
+    try { HandoffProtocol.Parse(deleteBytes.AsSpan(4)); } catch (InvalidDataException) { mislabelled = true; }
+    Check(mislabelled, "hand-off: mode 2 under the old NXC1 magic is refused");
+    var deleteArgs = ElevatedJob.Prepare(deleteSent, jobDirectory);
+    Check(ElevatedJob.Load(deleteArgs) is { Mode: CopyMode.Delete, Destination: "" }, "elevated job: a delete without destination loads");
     HandoffRequest? received = null;
     await using (var server = HandoffServer.TryStart(r => { received = r; return true; }))
     {
@@ -284,6 +297,60 @@ try
     for (var i = 0; i < 100 && (second.Completion is null || !second.IsFinished); i++)
         await Task.Delay(100);
     Check(second.Result?.State == JobState.Completed && second.Result.FilesCopied == fileCount, "waiting job runs after the first one finishes");
+
+    // Permanent delete: read-only and hidden files, a >260-char path, an empty folder; a junction is removed, not followed
+    var deleteTree = Path.Combine(root, "delete-me");
+    CopyDirectory(src, deleteTree);
+    File.SetAttributes(Path.Combine(deleteTree, "readonly-hidden.txt"), FileAttributes.ReadOnly | FileAttributes.Hidden);
+    File.SetAttributes(Path.Combine(deleteTree, "dir1"), FileAttributes.ReadOnly);
+    var outside = Path.Combine(root, "junction-target");
+    Directory.CreateDirectory(outside);
+    File.WriteAllText(Path.Combine(outside, "must-survive.txt"), "x");
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{Path.Combine(deleteTree, "dir2", "link")}\" \"{outside}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+    Check(Directory.Exists(Path.Combine(deleteTree, "dir2", "link", "")) && File.Exists(Path.Combine(deleteTree, "dir2", "link", "must-survive.txt")), "delete: test junction created");
+    var deleteItems = Directory.EnumerateFileSystemEntries(deleteTree, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Count(e => !e.Contains(@"\link\")) + 1;
+    var deleteJob = new CopyJob(new CopyRequest([deleteTree], "", CopyMode.Delete), new CopyOptions { Tuning = smallLargeThreshold });
+    result = await deleteJob.RunAsync();
+    Check(result.State == JobState.Completed && result.Failures.Count == 0 && !Directory.Exists(deleteTree), $"delete: tree is gone ({result.Failures.FirstOrDefault()?.Message})");
+    Check(result.FilesCopied == deleteItems, $"delete: counts {result.FilesCopied} of {deleteItems} items (files and folders)");
+    Check(File.Exists(Path.Combine(outside, "must-survive.txt")), "delete: the junction's target is untouched");
+    Check(deleteJob.DeleteBytes > 3_000_000 && result.BytesCopied == deleteJob.DeleteBytes, $"delete: reports {ByteFormatter(result.BytesCopied)} freed");
+
+    // A file in use fails alone; its folders stay without errors of their own; retry deletes the rest once it is free
+    var queueForDelete = new JobQueue { QueuePerDisk = false };
+    var lockedTree = Path.Combine(root, "delete-locked");
+    CopyDirectory(src, lockedTree);
+    QueuedJob lockedJob;
+    using (File.Open(Path.Combine(lockedTree, "dir4", "sub4", "file1.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        lockedJob = queueForDelete.Enqueue(new CopyRequest([lockedTree], "", CopyMode.Delete), new CopyOptions { Tuning = smallLargeThreshold, RetryDelay = TimeSpan.FromMilliseconds(50) });
+        await lockedJob.Completion!;
+        for (var i = 0; i < 50 && !lockedJob.IsFinished; i++)
+            await Task.Delay(50);
+    }
+    Check(lockedJob.Result is { Failures.Count: 1 } && File.Exists(Path.Combine(lockedTree, "dir4", "sub4", "file1.bin")) && !Directory.Exists(Path.Combine(lockedTree, "dir0")),
+        $"delete: a file in use fails alone, the rest is deleted ({lockedJob.Result?.Failures.Count} failures)");
+    var retryJob = queueForDelete.EnqueueRetry(lockedJob, new CopyOptions { Tuning = smallLargeThreshold });
+    await retryJob!.Completion!;
+    Check(!Directory.Exists(lockedTree), "delete: retry removes what was left");
+
+    // Too big for the Recycle Bin: Explorer deletes the folder's own files, Nax-Copy the subfolders and then the folder
+    var leftByExplorer = Path.Combine(root, "explorer-left");
+    Directory.CreateDirectory(Path.Combine(leftByExplorer, "a", "deep"));
+    Directory.CreateDirectory(Path.Combine(leftByExplorer, "b"));
+    File.WriteAllText(Path.Combine(leftByExplorer, "a", "deep", "x.txt"), "x");
+    result = await new CopyJob(new CopyRequest([Path.Combine(leftByExplorer, "a"), Path.Combine(leftByExplorer, "b")], leftByExplorer, CopyMode.Delete)).RunAsync();
+    Check(result.Failures.Count == 0 && !Directory.Exists(leftByExplorer), "delete: the folder Explorer left is removed once empty");
+    var notEmpty = Path.Combine(root, "explorer-left-2");
+    Directory.CreateDirectory(Path.Combine(notEmpty, "a"));
+    File.WriteAllText(Path.Combine(notEmpty, "keep.txt"), "still here");
+    using (File.Open(Path.Combine(notEmpty, "keep.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        var stillThere = new CopyJob(new CopyRequest([Path.Combine(notEmpty, "a")], notEmpty, CopyMode.Delete));
+        var cleanupRun = stillThere.RunAsync();
+        result = await cleanupRun;
+    }
+    Check(File.Exists(Path.Combine(notEmpty, "keep.txt")) && result.Notes.Count == 1, $"delete: a folder that still has files is left in place ({result.Notes.FirstOrDefault()})");
 
     // Cross-volume move: copy, verify, delete source
     if (otherRoot is not null)
@@ -314,6 +381,8 @@ finally
 
 Console.WriteLine(failures == 0 ? "All smoke tests passed." : $"{failures} smoke test(s) FAILED.");
 return failures == 0 ? 0 : 1;
+
+static string ByteFormatter(long bytes) => ByteFormat.Format(bytes);
 
 static void CopyDirectory(string from, string to)
 {

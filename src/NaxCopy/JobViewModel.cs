@@ -28,6 +28,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
     public bool CanStartNow { get; private set; }
     public bool IsFinished { get; private set; }
     public bool CanRetry { get; private set; }
+    public bool CanOpenTarget { get; private set; }
     public bool ShowCurrentFile => !IsFinished && CurrentFile.Length > 0;
 
     public void Refresh()
@@ -37,9 +38,23 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         var mode = Job.Request.Mode;
         var destination = Job.Request.Destination;
 
-        Title = p.TotalFiles > 0
-            ? L.Plural(mode == CopyMode.Move ? "TitleMoveCount" : "TitleCopyCount", p.TotalFiles, N(p.TotalFiles), ByteFormat.Format(p.TotalBytes), destination)
-            : L.Plural(mode == CopyMode.Move ? "TitleMove" : "TitleCopy", Job.Request.Sources.Count, N(Job.Request.Sources.Count), destination);
+        var isDelete = mode == CopyMode.Delete;
+        if (isDelete)
+        {
+            // "Delete 402,599 items (443 GB) from D:\Data", like Explorer names the folder it deletes from.
+            var from = Job.Request.Destination.Length > 0
+                ? Job.Request.Destination
+                : Path.GetDirectoryName(Job.Request.Sources[0].TrimEnd('\\')) ?? Job.Request.Sources[0];
+            Title = p.TotalFiles > 0
+                ? L.Plural("TitleDeleteCount", p.TotalFiles, N(p.TotalFiles), ByteFormat.Format(Job.Job.DeleteBytes), from)
+                : L.Plural("TitleDelete", Job.Request.Sources.Count, N(Job.Request.Sources.Count), from);
+        }
+        else
+        {
+            Title = p.TotalFiles > 0
+                ? L.Plural(mode == CopyMode.Move ? "TitleMoveCount" : "TitleCopyCount", p.TotalFiles, N(p.TotalFiles), ByteFormat.Format(p.TotalBytes), destination)
+                : L.Plural(mode == CopyMode.Move ? "TitleMove" : "TitleCopy", Job.Request.Sources.Count, N(Job.Request.Sources.Count), destination);
+        }
         if (Job.IsRetry)
             Title = L.Get("RetryPrefix") + Title;
 
@@ -53,6 +68,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         CanCancel = !IsFinished;
         CanStartNow = Job.IsWaiting;
         CanRetry = IsFinished && (Job.NeedsElevation || result!.Failures.Any(static f => f.Source.Length > 0));
+        CanOpenTarget = IsFinished && !isDelete;
         CurrentFile = p.CurrentFile ?? "";
 
         _rate.Update(p);
@@ -66,15 +82,21 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
                 JobState.Cancelled => L.Get("StateCancelled"),
                 _ => L.Get("StateFailed"),
             };
-            var parts = new List<string>
+            var parts = new List<string>();
+            if (isDelete)
             {
-                L.Format(mode == CopyMode.Move ? "DoneMoved" : "DoneCopied", N(result.FilesCopied)),
-            };
-            if (result.FilesSkipped > 0)
-                parts.Add(L.Format("DoneSkipped", N(result.FilesSkipped)));
-            if (result.FilesVerified > 0)
-                parts.Add(L.Format("DoneVerified", N(result.FilesVerified)));
-            parts.Add(L.Format("DoneTime", ByteFormat.Format(result.BytesCopied), Duration(result.Elapsed), ByteFormat.Format(result.BytesPerSecond)));
+                parts.Add(L.Format("DoneDeleted", N(result.FilesCopied)));
+                parts.Add(L.Format("DoneDeleteTime", ByteFormat.Format(result.BytesCopied), Duration(result.Elapsed), N((long)Math.Round(result.FilesPerSecond))));
+            }
+            else
+            {
+                parts.Add(L.Format(mode == CopyMode.Move ? "DoneMoved" : "DoneCopied", N(result.FilesCopied)));
+                if (result.FilesSkipped > 0)
+                    parts.Add(L.Format("DoneSkipped", N(result.FilesSkipped)));
+                if (result.FilesVerified > 0)
+                    parts.Add(L.Format("DoneVerified", N(result.FilesVerified)));
+                parts.Add(L.Format("DoneTime", ByteFormat.Format(result.BytesCopied), Duration(result.Elapsed), ByteFormat.Format(result.BytesPerSecond)));
+            }
             if (result.Failures.Count > 0 && result.State != JobState.Completed)
                 parts.Add(result.Failures[0].Message);
             Detail = string.Join(" · ", parts);
@@ -92,12 +114,20 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         else
         {
             StateText = L.Get(IsPaused ? "StatePaused" : "StateRunning");
-            var parts = new List<string>
+            var parts = isDelete
+                ? [L.Plural("ProgressItems", p.TotalFiles, N(p.FilesDone), N(p.TotalFiles))]
+                : new List<string>
+                {
+                    L.Format("ProgressBytes", ByteFormat.Format(p.BytesDone), ByteFormat.Format(p.TotalBytes)),
+                    L.Plural("ProgressFiles", p.TotalFiles, N(p.FilesDone), N(p.TotalFiles)),
+                };
+            if (isDelete && !IsPaused && p.Elapsed.TotalSeconds > 1)
             {
-                L.Format("ProgressBytes", ByteFormat.Format(p.BytesDone), ByteFormat.Format(p.TotalBytes)),
-                L.Plural("ProgressFiles", p.TotalFiles, N(p.FilesDone), N(p.TotalFiles)),
-            };
-            if (!IsPaused && p.Elapsed.TotalSeconds > 1)
+                parts.Add(L.Format("ProgressItemSpeed", N((long)Math.Round(_rate.FilesPerSecond))));
+                if (_rate.Remaining(p) is { } remaining)
+                    parts.Add(L.Format("ProgressRemaining", Duration(remaining)));
+            }
+            else if (!IsPaused && p.Elapsed.TotalSeconds > 1)
             {
                 // Files per second only while it says something (small files); during a large file it would read "0".
                 parts.Add(_rate.FilesPerSecond >= 1

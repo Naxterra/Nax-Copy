@@ -51,7 +51,7 @@
                                 <Button x:Uid="CancelJobButton" Content="Cancel" Visibility="{x:Bind CanCancel, Mode=OneWay}" Click="Cancel_Click" />
                                 <Button x:Uid="ShowErrorsButton" Content="Show errors" Visibility="{x:Bind HasFailures, Mode=OneWay}" Click="ShowErrors_Click" />
                                 <Button x:Uid="RetryButton" Content="Retry failed" Visibility="{x:Bind CanRetry, Mode=OneWay}" Click="Retry_Click" />
-                                <Button x:Uid="OpenTargetButton" Content="Open destination" Visibility="{x:Bind IsFinished, Mode=OneWay}" Click="OpenTarget_Click" />
+                                <Button x:Uid="OpenTargetButton" Content="Open destination" Visibility="{x:Bind CanOpenTarget, Mode=OneWay}" Click="OpenTarget_Click" />
                                 <Button x:Uid="RemoveJobButton" Content="Remove" Visibility="{x:Bind IsFinished, Mode=OneWay}" Click="Remove_Click" />
                             </StackPanel>
                         </StackPanel>

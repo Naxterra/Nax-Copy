@@ -1,7 +1,7 @@
 # Nax-Copy
 
-A replacement for Explorer's copy/move, built for folders with many small files. It takes over Ctrl+V and
-drag-and-drop in Explorer. Personal project, Windows 11 x64.
+A replacement for Explorer's copy/move, built for folders with many small files. It takes over Ctrl+V,
+drag-and-drop and permanent deletes (Shift+Del) in Explorer. Personal project, Windows 11 x64.
 
 ## Status (0.1.0, 2026-09-28)
 
@@ -11,7 +11,7 @@ drag-and-drop in Explorer. Personal project, Windows 11 x64.
 | `src/NaxCopy` — WinUI app (`NaxCopy.exe`) | Working: job cards, pause / cancel / start now, conflict dialog, error list, retry failed, settings, German + English |
 | `src/NaxCopy.Cli` — `nxcopy.exe` | Working: `copy`, `move`, `media`, `serve` |
 | `shellext/handler` — Explorer handler (`NaxCopyShell.dll`, C++) | Working; verified in explorer.exe for Ctrl+C/V, Ctrl+X/V, left and right drag |
-| `shellext/probe` — logging-only test handler | Test tool used to prove the mechanism |
+| `shellext/probe`, `shellext/hookprobe` — logging-only test handlers | Test tools used to prove the drop-menu and copy-hook mechanisms |
 | `installer/NaxCopy` — WiX MSI | One MSI; setup UI in English, German on German Windows (embedded language transform, `tools/Merge-LanguageMsi.ps1`) |
 
 Not built yet: starting a job from inside the app (file pickers), speed limit, job history, HDD read-side tuning.
@@ -73,6 +73,33 @@ Verified on Windows 11 26200 with the probe and the real handler, in explorer.ex
 "Hierher kopieren"), Ctrl+X/V (item 2), left drag within a drive (move → left to Explorer), left drag to another
 drive (copy → Nax-Copy), right drag (menu shows the Nax-Copy items).
 
+## Permanent deletes (0.1.6)
+
+The same DLL is also a copy hook (`ICopyHookW`, `Directory\shellex\CopyHookHandlers\NaxCopy`). The shell calls it for
+every folder it is about to delete, after the user confirmed; answering IDNO skips just that folder — no error, the
+rest of the operation continues. Behaviour verified with `shellext/hookprobe` (2026-10-02):
+
+- Shift+Del: top folders arrive without FOF_ALLOWUNDO → handed to Nax-Copy (mode 2, magic `NXC2`), IDNO.
+- Delete to the Recycle Bin: top folders arrive with FOF_ALLOWUNDO and nothing below them → left to Explorer (undo).
+- Too big for the Recycle Bin: the top folder arrives with FOF_ALLOWUNDO *before* Explorer asks; only after "Ja" do
+  its subfolders arrive (Explorer recursing = deleting permanently). The hook takes those over; Explorer deletes the
+  folder's own files and leaves the folder, which the job removes once it is empty.
+- Only in explorer.exe and only for operations with a window: other programs that delete through the shell expect the
+  folder to be gone when the call returns. Real folders on local drives only; never a drive root or the Recycle Bin.
+- The app collects what arrives within 400 ms into one job per parent folder. Deletes use their own magic `NXC2`:
+  0.1.5 and older read any mode but 1 as a copy, so they must refuse a delete (then Explorer deletes itself).
+
+Engine (`CopyJob.Delete.cs`): one enumeration pass (junctions and links are removed, never followed), files on 16
+workers taking 32 consecutive items at a time (one folder's lock per worker, not all on one), folders deepest level
+first, each item one open + POSIX delete ignoring read-only (`FileDispositionInfoEx`), classic DeleteFile on FAT.
+
+**Virus scanner:** Bitdefender checks every file an unsigned program opens for deletion, ~2.5 ms each, one at a time
+for the whole PC — unless the program's own process tree created the file. Measured on D: with files created by an
+unrelated process: Explorer's engine 2,000–2,400 items/s, `nxcopy delete` 370–450 at any worker count. With
+`%ProgramFiles%\Nax-Copy\NaxCopy.exe` excluded as a **process** (On-access, ATC/IDS, Ransomware remediation; a
+*file* exclusion does nothing here), deleting the 10,000 originals of a move took no measurable extra time.
+`tools/Bench-Delete.ps1` creates its test files through WMI for that reason.
+
 ## Elevation (like TeraCopy's admin mode)
 
 Nax-Copy runs unelevated. When a job's target isn't writable for the user (C:\Program Files …) or a move's
@@ -98,6 +125,8 @@ pwsh tools/Build-ShellExt.ps1 -Name handler -OutputName NaxCopyShell   # needs V
 pwsh tools/Register-Shell.ps1 -AppPath <NaxCopy.exe>   # dev: register the DLL for the current user (overrides the installed one)
 pwsh tools/Register-Shell.ps1 -Unregister
 pwsh tools/Bench.ps1 -Source <folder with many small files> -DestRoot <empty folder>
+pwsh tools/Bench-Delete.ps1 -Root <empty folder>                # delete: Explorer's engine vs nxcopy delete
+pwsh tools/Register-HookProbe.ps1 [-Answer 7] [-ChildAnswer 7]    # logging copy hook (HKCU) for delete experiments
 python tools/strings.py                                # regenerates Strings/*/Resources.resw — edit strings.py, not the .resw
 pwsh tools/Make-Icon.ps1                               # app icon and installer images
 ```
@@ -123,6 +152,11 @@ Pitfalls:
   `MajorUpgrade` after `InstallExecute`, so the old version's removal doesn't delete the shared DLL. Keep component
   GUIDs stable (especially `ExplorerHandler`), or the old version's removal will delete files again. A DLL in use is
   replaced at the next restart. For development, `Register-Shell.ps1` copies the DLL to a new timestamped file each time.
+- Never `New-Item HKCU:\Software\NaxCopy -Force`: on an existing registry key it recreates the key and wipes its values
+  and subkeys (it deleted the dev AppPath in a test, and the installer's `Installer\StartMenuShortcut` key path).
+- Testing the copy hook outside Explorer: `HKCU\Software\NaxCopy\DeleteHookTestProcess` = the test exe's file name.
+  The shell's "permanently delete?" dialog can't be pressed through UI Automation (its buttons are plain panes); use
+  FOF_NOCONFIRMATION with the progress window instead. The "too big for the Recycle Bin" question has real buttons.
 - Don't test the Explorer takeover with simulated keystrokes while someone uses the PC: when the Explorer window
   doesn't get the foreground, Ctrl+V lands in whatever app is active. Use the shell API (`InvokeVerb('paste')`)
   in a process that stays alive long enough for the DLL's background thread.

@@ -16,6 +16,9 @@ switch (args[0].ToLowerInvariant())
     case "serve":
         return await Serve(args[1..]);
 
+    case "delete":
+        return await RunDelete(args[1..]);
+
     case "copy" or "move":
         return await RunCopy(args[0].Equals("move", StringComparison.OrdinalIgnoreCase) ? CopyMode.Move : CopyMode.Copy, args[1..]);
 
@@ -125,6 +128,49 @@ static async Task<int> RunCopy(CopyMode mode, string[] args)
     return result.State == JobState.Cancelled ? 3 : result.Failures.Count > 0 ? 1 : 0;
 }
 
+static async Task<int> RunDelete(string[] args)
+{
+    var paths = new List<string>();
+    var options = new CopyOptions();
+    var quiet = false;
+    for (var i = 0; i < args.Length; i++)
+    {
+        switch (args[i])
+        {
+            case "--quiet": quiet = true; break;
+            case "--threads": options.Tuning = new CopyTuning(int.Parse(args[++i]), 1, CopyTuning.DefaultLargeFileThreshold, false); break;
+            default: paths.Add(Path.GetFullPath(args[i])); break;
+        }
+    }
+    if (paths.Count == 0)
+        return Usage();
+
+    var job = new CopyJob(new CopyRequest(paths, "", CopyMode.Delete), options);
+    using var cancel = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        cancel.Cancel();
+    };
+    var run = job.RunAsync(cancel.Token);
+    while (!quiet && !run.IsCompleted)
+    {
+        await Task.WhenAny(run, Task.Delay(500));
+        var p = job.Progress.Snapshot();
+        if (p.State is JobState.Running or JobState.Paused)
+            Console.Write($"\r{p.Fraction,6:P1}  {p.FilesDone:N0}/{p.TotalFiles:N0} items   ");
+    }
+
+    var result = await run;
+    Console.WriteLine();
+    Console.WriteLine($"{result.State}: {result.FilesCopied:N0} deleted ({ByteFormat.Format(result.BytesCopied)}), {result.Failures.Count:N0} failed in {result.Elapsed.TotalSeconds:N1} s ({result.FilesPerSecond:N0} items/s)");
+    foreach (var failure in result.Failures.Take(50))
+        Console.WriteLine($"  FAILED {failure.Source}: {failure.Message}");
+    foreach (var note in result.Notes.Take(20))
+        Console.WriteLine($"  note: {note}");
+    return result.State == JobState.Cancelled ? 3 : result.Failures.Count > 0 ? 1 : 0;
+}
+
 // Headless receiver for the Explorer handler: takes hand-offs and runs them through the job queue until Ctrl+C.
 static async Task<int> Serve(string[] args)
 {
@@ -166,6 +212,7 @@ static int Usage()
     Console.WriteLine("""
         nxcopy copy <source>... <destination-folder> [options]
         nxcopy move <source>... <destination-folder> [options]
+        nxcopy delete <path>... [--threads <n>] [--quiet]   permanent, no Recycle Bin
         nxcopy media <path>...
 
         Options:

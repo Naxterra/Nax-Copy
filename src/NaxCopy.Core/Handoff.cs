@@ -14,12 +14,15 @@ public sealed record HandoffRequest(CopyMode Mode, string Destination, IReadOnly
 
 /// <summary>
 /// The named-pipe protocol between the Explorer handler (shellext/handler) and Nax-Copy. One pipe per logon session.
-/// Frame: uint32 length, then magic "NXC1", uint32 mode (0 copy, 1 move), destination, uint32 count, sources;
-/// strings are uint32 char count + UTF-16. The server answers one byte, 1 = accepted.
+/// Frame: uint32 length, then magic, uint32 mode, destination, uint32 count, sources; strings are uint32 char count +
+/// UTF-16. The server answers one byte, 1 = accepted. Magic "NXC1" carries mode 0 copy or 1 move; "NXC2" carries mode
+/// 2 delete. Delete has its own magic because Nax-Copy 0.1.5 and older read every mode but 1 as a copy and must refuse it.
+/// A delete comes from the copy hook (Explorer's permanent delete); its destination is the folder to remove once empty, or "".
 /// </summary>
 public static class HandoffProtocol
 {
-    public const uint Magic = 0x3143584E;
+    public const uint Magic = 0x3143584E;       // "NXC1"
+    public const uint MagicDelete = 0x3243584E; // "NXC2"
     private const int MaxMessageBytes = 64 * 1024 * 1024;
 
     /// <summary>
@@ -34,8 +37,8 @@ public static class HandoffProtocol
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream, Encoding.Unicode);
         writer.Write(0u); // length, patched below
-        writer.Write(Magic);
-        writer.Write(request.Mode == CopyMode.Move ? 1u : 0u);
+        writer.Write(request.Mode == CopyMode.Delete ? MagicDelete : Magic);
+        writer.Write((uint)request.Mode);
         WriteString(writer, request.Destination);
         writer.Write((uint)request.Sources.Count);
         foreach (var source in request.Sources)
@@ -62,9 +65,16 @@ public static class HandoffProtocol
             return text;
         }
 
-        if (ReadUInt32(message) != Magic)
+        var magic = ReadUInt32(message);
+        if (magic is not (Magic or MagicDelete))
             throw new InvalidDataException("Not a Nax-Copy hand-off message.");
-        var mode = ReadUInt32(message) == 1 ? CopyMode.Move : CopyMode.Copy;
+        var mode = (magic, ReadUInt32(message)) switch
+        {
+            (Magic, 0) => CopyMode.Copy,
+            (Magic, 1) => CopyMode.Move,
+            (MagicDelete, 2) => CopyMode.Delete,
+            var (_, other) => throw new InvalidDataException($"Hand-off mode {other} doesn't match the message type."),
+        };
         var destination = ReadString(message);
         var count = (int)ReadUInt32(message);
         var sources = new List<string>(Math.Min(count, 100_000));

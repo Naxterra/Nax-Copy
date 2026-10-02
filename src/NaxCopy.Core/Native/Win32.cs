@@ -12,6 +12,16 @@ internal static unsafe partial class Win32
     public const int ErrorFileExists = 80;
     public const int ErrorAlreadyExists = 183;
     public const int ErrorRequestAborted = 1235;
+    public const int ErrorInvalidFunction = 1;
+    public const int ErrorNotSupported = 50;
+    public const int ErrorInvalidParameter = 87;
+    public const int ErrorDirNotEmpty = 145;
+
+    // FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfoEx and its flags (Windows 10 1809+, NTFS/ReFS).
+    public const int FileDispositionInfoEx = 21;
+    public const uint FileDispositionDelete = 0x1;
+    public const uint FileDispositionPosixSemantics = 0x2;
+    public const uint FileDispositionIgnoreReadOnlyAttribute = 0x10;
 
     public const uint CopyFileFailIfExists = 0x00000001;
     public const uint CopyFileNoBuffering = 0x00001000;
@@ -72,6 +82,22 @@ internal static unsafe partial class Win32
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string fileName, uint desiredAccess, uint shareMode, nint securityAttributes, uint creationDisposition, uint flagsAndAttributes, nint templateFile);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, int informationClass, void* information, uint size);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "SetFileAttributesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetFileAttributes(string fileName, uint attributes);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "DeleteFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DeleteFile(string fileName);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "RemoveDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool RemoveDirectory(string pathName);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

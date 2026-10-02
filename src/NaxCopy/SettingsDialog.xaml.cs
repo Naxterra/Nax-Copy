@@ -18,6 +18,8 @@ public sealed partial class SettingsDialog : ContentDialog
         IntegrationSwitch.IsOn = installed && SettingsStore.ExplorerIntegration;
         IntegrationSwitch.IsEnabled = installed;
         IntegrationHint.Text = L.Get(installed ? "SettingsIntegrationHint" : "SettingsIntegrationMissing");
+        DeleteSwitch.IsOn = installed && SettingsStore.DeleteIntegration;
+        DeleteSwitch.IsEnabled = installed;
 
         foreach (var policy in Policies)
             ConflictBox.Items.Add(L.Get("Policy" + policy));
@@ -45,7 +47,10 @@ public sealed partial class SettingsDialog : ContentDialog
         {
             SettingsStore.Save(settings);
             if (SettingsStore.ExplorerHandlerInstalled)
+            {
                 SettingsStore.ExplorerIntegration = IntegrationSwitch.IsOn;
+                SettingsStore.DeleteIntegration = DeleteSwitch.IsOn;
+            }
             App.SaveLanguage(Languages[Math.Max(0, LanguageBox.SelectedIndex)]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

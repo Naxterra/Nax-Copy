@@ -30,6 +30,6 @@ $server.SetValue('ThreadingModel', 'Apartment')
 foreach ($type in $targets) {
     New-Item "$classes\$type\shellex\DragDropHandlers\NaxCopyProbe" -Force -Value $clsid | Out-Null
 }
-New-Item 'HKCU:\Software\NaxCopy' -Force | Out-Null
+if (-not (Test-Path 'HKCU:\Software\NaxCopy')) { New-Item 'HKCU:\Software\NaxCopy' | Out-Null } # never -Force: it wipes the key
 Set-ItemProperty 'HKCU:\Software\NaxCopy' -Name ProbeTakeover -Value ([int][bool]$Takeover) -Type DWord
 "Probe registered: $dll (takeover=$([bool]$Takeover))"

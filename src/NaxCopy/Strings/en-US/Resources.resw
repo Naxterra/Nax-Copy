@@ -8,7 +8,7 @@
   <data name="ClearFinishedButton.Content" xml:space="preserve"><value>Clear finished from list</value></data>
   <data name="ClearFinishedButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Removes all finished jobs from the list. The copied files stay.</value></data>
   <data name="Close" xml:space="preserve"><value>Close</value></data>
-  <data name="CloseRunningBody" xml:space="preserve"><value>Closing cancels them. Files already copied stay where they are; a file in progress is removed.</value></data>
+  <data name="CloseRunningBody" xml:space="preserve"><value>Closing cancels them. Files already copied stay where they are; a file in progress is removed. What was already deleted stays deleted.</value></data>
   <data name="CloseRunningConfirm" xml:space="preserve"><value>Cancel jobs and close</value></data>
   <data name="CloseRunningKeep" xml:space="preserve"><value>Keep running</value></data>
   <data name="CloseRunningTitle" xml:space="preserve"><value>Jobs are still running</value></data>
@@ -22,6 +22,8 @@
   <data name="ConflictTarget" xml:space="preserve"><value>Existing</value></data>
   <data name="ConflictTitle" xml:space="preserve"><value>File already exists</value></data>
   <data name="DoneCopied" xml:space="preserve"><value>{0} copied</value></data>
+  <data name="DoneDeleteTime" xml:space="preserve"><value>{0} freed in {1} ({2} items/s)</value></data>
+  <data name="DoneDeleted" xml:space="preserve"><value>{0} deleted</value></data>
   <data name="DoneMoved" xml:space="preserve"><value>{0} moved</value></data>
   <data name="DoneSkipped" xml:space="preserve"><value>{0} skipped</value></data>
   <data name="DoneTime" xml:space="preserve"><value>{0} in {1} ({2}/s)</value></data>
@@ -29,9 +31,9 @@
   <data name="ElevationDeclined" xml:space="preserve"><value>Needs administrator rights, which were not granted. Nothing was copied — “Retry failed” asks again.</value></data>
   <data name="ElevationFailed" xml:space="preserve"><value>Needs administrator rights, but the elevated Nax-Copy could not be started: {0}</value></data>
   <data name="EmptyIntegrationOff" xml:space="preserve"><value>The Explorer takeover is switched off in Settings, so Explorer copies as usual.</value></data>
-  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Copy, cut, paste and drag files in Explorer as usual — Nax-Copy takes over and the job shows up here. Moves within one drive stay with Explorer, because they are instant.</value></data>
+  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Copy, cut, paste, drag and permanently delete (Shift+Del) in Explorer as usual — Nax-Copy takes over and the job shows up here. Moves within one drive and deleting to the Recycle Bin stay with Explorer, because they are instant.</value></data>
   <data name="EmptyNoIntegration" xml:space="preserve"><value>The Explorer integration is not installed. Reinstall Nax-Copy to have it take over copy and paste.</value></data>
-  <data name="EmptyTitle.Text" xml:space="preserve"><value>No copy jobs</value></data>
+  <data name="EmptyTitle.Text" xml:space="preserve"><value>No jobs</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Copy list</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
@@ -47,6 +49,9 @@
   <data name="ProgressErrorsOne" xml:space="preserve"><value>{0} error</value></data>
   <data name="ProgressFiles" xml:space="preserve"><value>{0} of {1} files</value></data>
   <data name="ProgressFilesOne" xml:space="preserve"><value>{0} of {1} file</value></data>
+  <data name="ProgressItemSpeed" xml:space="preserve"><value>{0} items/s</value></data>
+  <data name="ProgressItems" xml:space="preserve"><value>{0} of {1} items</value></data>
+  <data name="ProgressItemsOne" xml:space="preserve"><value>{0} of {1} item</value></data>
   <data name="ProgressRemaining" xml:space="preserve"><value>{0} left</value></data>
   <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} files/s</value></data>
   <data name="ProgressSpeedBytes" xml:space="preserve"><value>{0}/s</value></data>
@@ -58,6 +63,8 @@
   <data name="SettingsButton.Content" xml:space="preserve"><value>Settings</value></data>
   <data name="SettingsClose.Header" xml:space="preserve"><value>Close the window when all jobs finished without errors</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>When a file already exists</value></data>
+  <data name="SettingsDelete.Header" xml:space="preserve"><value>Take over permanent deleting of folders in Explorer</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Shift+Del, and folders too big for the Recycle Bin. Deleting to the Recycle Bin stays with Explorer. Takes effect immediately.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Settings</value></data>
@@ -89,6 +96,10 @@
   <data name="TitleCopyCount" xml:space="preserve"><value>Copy {0} files ({1}) to {2}</value></data>
   <data name="TitleCopyCountOne" xml:space="preserve"><value>Copy {0} file ({1}) to {2}</value></data>
   <data name="TitleCopyOne" xml:space="preserve"><value>Copy {0} item to {1}</value></data>
+  <data name="TitleDelete" xml:space="preserve"><value>Delete {0} items from {1}</value></data>
+  <data name="TitleDeleteCount" xml:space="preserve"><value>Delete {0} items ({1}) from {2}</value></data>
+  <data name="TitleDeleteCountOne" xml:space="preserve"><value>Delete {0} item ({1}) from {2}</value></data>
+  <data name="TitleDeleteOne" xml:space="preserve"><value>Delete {0} item from {1}</value></data>
   <data name="TitleElevated" xml:space="preserve"><value>Nax-Copy (Administrator)</value></data>
   <data name="TitleMove" xml:space="preserve"><value>Move {0} items to {1}</value></data>
   <data name="TitleMoveCount" xml:space="preserve"><value>Move {0} files ({1}) to {2}</value></data>

@@ -1,6 +1,6 @@
 namespace NaxCopy.Core;
 
-public enum CopyMode { Copy, Move }
+public enum CopyMode { Copy, Move, Delete }
 
 /// <summary>What to do when a target file already exists. <see cref="Ask"/> defers to <see cref="CopyJob.ConflictResolver"/>.</summary>
 public enum ConflictPolicy { Ask, Overwrite, Skip, OverwriteIfNewer, KeepBoth }
@@ -9,6 +9,10 @@ public enum ConflictAction { Overwrite, Skip, KeepBoth }
 
 public enum JobState { Pending, Planning, Running, Paused, Verifying, Completed, Cancelled, Failed }
 
+/// <param name="Destination">
+/// The target folder. For <see cref="CopyMode.Delete"/>: a folder to remove once it is empty afterwards (Explorer's
+/// half of a delete too big for the Recycle Bin), or empty.
+/// </param>
 public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destination, CopyMode Mode);
 
 public sealed class CopyOptions
