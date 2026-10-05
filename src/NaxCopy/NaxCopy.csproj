@@ -5,10 +5,10 @@
     <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.22000.0</SupportedOSPlatformVersion>
     <RootNamespace>NaxCopy</RootNamespace>
-    <AssemblyName>NaxCopy</AssemblyName>
+    <AssemblyName>Nax-Copy</AssemblyName>
     <Product>Nax-Copy</Product>
     <Description>Fast copy and move for Windows Explorer</Description>
-    <Version>0.1.7</Version>
+    <Version>0.1.8</Version>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- x64 only: the installer and every published build target 64-bit Windows. -->

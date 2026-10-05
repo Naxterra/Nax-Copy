@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8 (2026-10-05)
+
+- The program file is now `Nax-Copy.exe` (was `NaxCopy.exe`), matching the product name. The Explorer integration
+  and DiskLoom find it through `HKLM\Software\NaxCopy\AppPath`, which the installer updates; the old exe and its
+  App Paths entry are removed. Settings and data stay in `%LOCALAPPDATA%\NaxCopy`.
+- Bitdefender: the process exclusion has to name `%ProgramFiles%\Nax-Copy\Nax-Copy.exe`.
+
 ## 0.1.7 — 2026-10-03
 
 - Nax-Copy also takes over deleting from the Recycle Bin: "Papierkorb leeren" and deleting items there. Each item's

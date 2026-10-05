@@ -3,7 +3,7 @@
 // A drag-and-drop handler (IContextMenu under Drive/Directory/Folder\shellex\DragDropHandlers). Explorer builds a
 // drop menu for every paste (Ctrl+V) and every drag; on a plain paste or left-button drop it runs the menu's default
 // item. When the operation is a copy or cross-volume move of real files between local drives, this handler adds
-// "Copy/Move with Nax-Copy" and makes it the default, then hands the file list to NaxCopy.exe over a named pipe.
+// "Copy/Move with Nax-Copy" and makes it the default, then hands the file list to Nax-Copy.exe over a named pipe.
 //
 // Rules for code running inside explorer.exe: no copying here, no waiting without a timeout, and never lose an
 // operation. If Nax-Copy cannot be reached, the operation runs through Explorer's own engine (IFileOperation).
@@ -45,7 +45,7 @@ static const UINT CommandMove = 2;
 static const DWORD HandoffMagic = 0x3143584E;       // "NXC1": copy and move
 static const DWORD HandoffMagicDelete = 0x3243584E; // "NXC2": delete. Nax-Copy 0.1.5 and older reject it (they read any
                                                     // mode but 1 as a copy), so Explorer deletes itself instead
-static const DWORD ConnectTimeoutMs = 8000;   // includes starting NaxCopy.exe
+static const DWORD ConnectTimeoutMs = 8000;   // includes starting Nax-Copy.exe
 static const DWORD AckTimeoutMs = 5000;
 
 namespace
@@ -158,7 +158,7 @@ HANDLE ConnectPipe(const std::wstring& name, bool allowLaunch)
 {
     ULONGLONG deadline = GetTickCount64() + ConnectTimeoutMs;
     bool launched = false;
-    HANDLE started = nullptr; // the NaxCopy.exe we launched; if it exits without listening, stop waiting
+    HANDLE started = nullptr; // the Nax-Copy.exe we launched; if it exits without listening, stop waiting
     auto finish = [&](HANDLE result) {
         if (started)
             CloseHandle(started);
@@ -279,7 +279,7 @@ struct Work
     std::vector<std::wstring> sources;
 };
 
-// Runs on its own thread so the Explorer window never waits, not even while NaxCopy.exe starts.
+// Runs on its own thread so the Explorer window never waits, not even while Nax-Copy.exe starts.
 // Hand-off first; if Nax-Copy can't be reached, Explorer's own engine does the job.
 DWORD WINAPI RunOperation(void* parameter)
 {

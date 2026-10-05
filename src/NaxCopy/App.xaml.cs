@@ -7,11 +7,11 @@ namespace NaxCopy;
 
 /// <summary>
 /// Start modes:
-///   NaxCopy.exe --background                 started by the Explorer handler; the hand-off follows over the pipe
-///   NaxCopy.exe copy|move <source>... <dest>  queue a job (handed to a running instance if there is one)
-///   NaxCopy.exe delete <path>...              delete permanently (what Explorer's copy hook hands over)
-///   NaxCopy.exe                               open the window
-///   NaxCopy.exe --elevated --job … --sha256 … one job that needs administrator rights, started through UAC
+///   Nax-Copy.exe --background                 started by the Explorer handler; the hand-off follows over the pipe
+///   Nax-Copy.exe copy|move <source>... <dest>  queue a job (handed to a running instance if there is one)
+///   Nax-Copy.exe delete <path>...              delete permanently (what Explorer's copy hook hands over)
+///   Nax-Copy.exe                               open the window
+///   Nax-Copy.exe --elevated --job … --sha256 … one job that needs administrator rights, started through UAC
 /// The first instance owns the session's hand-off pipe; later instances forward to it and exit.
 /// Nax-Copy runs unelevated. A job whose target (or a move's originals) needs administrator rights goes to a separate
 /// elevated instance via UAC, one prompt per job; that instance runs only its job and listens to nothing.

@@ -4,14 +4,14 @@
     Tests, publishes (self-contained win-x64), builds the Explorer DLL and packages Nax-Copy into an English and a German MSI.
 .DESCRIPTION
     Outputs:
-      artifacts\win-x64\                                  NaxCopy.exe, nxcopy.exe (CLI), NaxCopyShell.dll, runtime
+      artifacts\win-x64\                                  Nax-Copy.exe, nxcopy.exe (CLI), NaxCopyShell.dll, runtime
       artifacts\installer\NaxCopy-Setup-x64.msi          the installer; setup UI in English, or German on German Windows
     Needs the .NET 11 SDK and Visual Studio Build Tools with the C++ workload (for the Explorer DLL).
 #>
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.1.7',
+    [string]$Version = '0.1.8',
     [switch]$SkipTests
 )
 
@@ -50,12 +50,12 @@ try {
 
     & (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell | Out-Null
     Copy-Item (Join-Path $workspaceRoot 'shellext\handler\bin\NaxCopyShell.dll') $publishDirectory
-    foreach ($required in 'NaxCopy.exe', 'nxcopy.exe', 'NaxCopyShell.dll') {
+    foreach ($required in 'Nax-Copy.exe', 'nxcopy.exe', 'NaxCopyShell.dll') {
         if (-not (Test-Path (Join-Path $publishDirectory $required))) { throw "$required missing in $publishDirectory" }
     }
-    # Guard against the CLI publish overwriting the app (case-insensitive names): NaxCopy.exe must be the WinUI app.
-    $appHost = (Get-Item (Join-Path $publishDirectory 'NaxCopy.exe')).VersionInfo
-    if ($appHost.OriginalFilename -ne 'NaxCopy.dll') { throw "NaxCopy.exe in $publishDirectory is not the app ($($appHost.OriginalFilename))." }
+    # Guard against the CLI publish overwriting the app (case-insensitive names): Nax-Copy.exe must be the WinUI app.
+    $appHost = (Get-Item (Join-Path $publishDirectory 'Nax-Copy.exe')).VersionInfo
+    if ($appHost.OriginalFilename -ne 'Nax-Copy.dll') { throw "Nax-Copy.exe in $publishDirectory is not the app ($($appHost.OriginalFilename))." }
 
     Reset-Directory $installerDirectory
     $productCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()

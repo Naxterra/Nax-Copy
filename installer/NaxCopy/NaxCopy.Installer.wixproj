@@ -7,7 +7,7 @@
     <Cultures>en-US;de-DE</Cultures>
     <OutputName>NaxCopy-Setup-x64</OutputName>
     <OutputPath>$(MSBuildProjectDirectory)\..\..\artifacts\installer\</OutputPath>
-    <NaxCopyVersion Condition="'$(NaxCopyVersion)' == ''">0.1.7</NaxCopyVersion>
+    <NaxCopyVersion Condition="'$(NaxCopyVersion)' == ''">0.1.8</NaxCopyVersion>
     <!-- One ProductCode for all cultures of a build: tools\Merge-LanguageMsi.ps1 turns the German MSI into a
          language transform of the English one, and a transform must not change the ProductCode. -->
     <NaxCopyProductCode Condition="'$(NaxCopyProductCode)' == ''">$([System.Guid]::NewGuid().ToString('B').ToUpperInvariant())</NaxCopyProductCode>

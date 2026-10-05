@@ -38,18 +38,29 @@
     <SetDirectory Id="INSTALLFOLDER" Value="[PREVIOUSINSTALLFOLDER]" Condition="PREVIOUSINSTALLFOLDER" Sequence="both" />
 
     <Feature Id="MainFeature" Title="!(loc.MainFeatureTitle)" Level="1" AllowAbsent="no" AllowAdvertise="no">
+      <!--
+        0.1.8 renamed NaxCopy.exe to Nax-Copy.exe. This component keeps its GUID and the two values the Explorer
+        handler and DiskLoom read: the old version's removal (after the new install) then leaves them alone instead
+        of deleting what the new version just wrote.
+      -->
       <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="{0123FE91-3695-4755-9416-F499222AA736}" Bitness="always64">
-        <File Id="NaxCopyExe" Source="!(bindpath.Publish)\NaxCopy.exe" KeyPath="yes" />
         <!-- The Explorer handler starts this when no Nax-Copy is running. -->
-        <RegistryValue Root="HKLM" Key="Software\NaxCopy" Name="AppPath" Value="[INSTALLFOLDER]NaxCopy.exe" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\NaxCopy" Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\NaxCopy.exe" Value="[INSTALLFOLDER]NaxCopy.exe" Type="string" />
-        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\NaxCopy.exe" Name="Path" Value="[INSTALLFOLDER]" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\NaxCopy" Name="AppPath" Value="[INSTALLFOLDER]Nax-Copy.exe" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\NaxCopy" Name="InstallFolder" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+      </Component>
+
+      <Component Id="AppExecutable" Directory="INSTALLFOLDER" Guid="{6C1F2B7E-48A3-4D0B-9E56-3F7A1C2D8B94}" Bitness="always64">
+        <File Id="NaxCopyAppExe" Source="!(bindpath.Publish)\Nax-Copy.exe" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\Nax-Copy.exe" Value="[INSTALLFOLDER]Nax-Copy.exe" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\Nax-Copy.exe" Name="Path" Value="[INSTALLFOLDER]" Type="string" />
+        <!-- What the kept MainExecutable component installed up to 0.1.7; the old version's removal skips it. -->
+        <RemoveFile Id="RemoveOldNaxCopyExe" Name="NaxCopy.exe" On="install" />
+        <RemoveRegistryKey Id="RemoveOldAppPathsKey" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\NaxCopy.exe" Action="removeOnInstall" />
       </Component>
 
       <!--
         Explorer integration: a drag-and-drop handler for drives and folders. Explorer runs it for every paste and
-        drop; it takes over copies and cross-drive moves of files and hands them to NaxCopy.exe.
+        drop; it takes over copies and cross-drive moves of files and hands them to Nax-Copy.exe.
       -->
       <Component Id="ExplorerHandler" Directory="INSTALLFOLDER" Guid="{A8E27328-3AA0-4157-95E9-F14D217E7F43}" Bitness="always64">
         <File Id="NaxCopyShellDll" Source="!(bindpath.Publish)\NaxCopyShell.dll" KeyPath="yes" />
@@ -79,7 +90,7 @@
             Id="NaxCopyStartMenuShortcut"
             Name="Nax-Copy"
             Description="!(loc.ShortcutDescription)"
-            Target="[INSTALLFOLDER]NaxCopy.exe"
+            Target="[INSTALLFOLDER]Nax-Copy.exe"
             WorkingDirectory="INSTALLFOLDER"
             Icon="NaxCopyIcon.ico" />
         <!-- ICE38/43/57 treat the Start menu as per-user, so the key path has to be under HKCU (same as DiskLoom). -->
@@ -87,7 +98,7 @@
       </Component>
 
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.Publish)\**">
-        <Exclude Files="!(bindpath.Publish)\NaxCopy.exe" />
+        <Exclude Files="!(bindpath.Publish)\Nax-Copy.exe" />
         <Exclude Files="!(bindpath.Publish)\NaxCopyShell.dll" />
         <Exclude Files="!(bindpath.Publish)\**\*.pdb" />
       </Files>
@@ -99,7 +110,7 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 
     <!--
-      Never close applications. A file in use (NaxCopyShell.dll in Explorer, NaxCopy.exe while it runs) is replaced at
+      Never close applications. A file in use (NaxCopyShell.dll in Explorer, Nax-Copy.exe while it runs) is replaced at
       the next restart instead: no Restart Manager, no files-in-use dialog (see the UI below), no restart prompt.
     -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />

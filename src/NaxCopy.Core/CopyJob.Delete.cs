@@ -78,7 +78,7 @@ public sealed unsafe partial class CopyJob
     /// <summary>
     /// Measured 2026-10-02 on D: SSD, 10,000 files of 1-32 KB created by another program, Bitdefender active: Explorer's
     /// engine 2,000-2,400 items/s; an unsigned program 370-450 whatever the worker count, because Bitdefender checks
-    /// every file it opens for deletion, one at a time for the whole PC. Excluded as a process, NaxCopy.exe deleted
+    /// every file it opens for deletion, one at a time for the whole PC. Excluded as a process, Nax-Copy.exe deleted
     /// 10,000 originals of a move in no measurable extra time. Spinning disks are not measured yet.
     /// </summary>
     private static int DeleteWorkers(string path)

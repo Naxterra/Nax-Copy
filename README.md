@@ -8,7 +8,7 @@ drag-and-drop and permanent deletes (Shift+Del) in Explorer. Personal project, W
 | Part | State |
 |---|---|
 | `src/NaxCopy.Core` — copy engine, hand-off pipe, job queue, settings | Working, 36 smoke tests |
-| `src/NaxCopy` — WinUI app (`NaxCopy.exe`) | Working: job cards, pause / cancel / start now, conflict dialog, error list, retry failed, settings, German + English |
+| `src/NaxCopy` — WinUI app (`Nax-Copy.exe`) | Working: job cards, pause / cancel / start now, conflict dialog, error list, retry failed, settings, German + English |
 | `src/NaxCopy.Cli` — `nxcopy.exe` | Working: `copy`, `move`, `media`, `serve` |
 | `shellext/handler` — Explorer handler (`NaxCopyShell.dll`, C++) | Working; verified in explorer.exe for Ctrl+C/V, Ctrl+X/V, left and right drag |
 | `shellext/probe`, `shellext/hookprobe` — logging-only test handlers | Test tools used to prove the drop-menu and copy-hook mechanisms |
@@ -61,7 +61,7 @@ instance: 14 ms.
    and keeps Ctrl+Z). Zip contents, phones, network paths and Alt+drag (create shortcut) stay with Explorer.
    Targets that need administrator rights are taken over too (see "Elevation" below).
 2. On a background thread (Explorer never waits) the DLL connects to `\\.\pipe\NaxCopy-<session>`, starting
-   `NaxCopy.exe --background` if nothing listens, sends the paths and waits ≤ 5 s for a one-byte acknowledgement.
+   `Nax-Copy.exe --background` if nothing listens, sends the paths and waits ≤ 5 s for a one-byte acknowledgement.
    Only the current user can open the pipe; it doubles as the single-instance check.
 3. If Nax-Copy can't be reached, the same operation runs through Explorer's own engine (`IFileOperation`), so a paste
    is never lost (verified: 1.7 s with the app unreachable).
@@ -100,14 +100,14 @@ first, each item one open + POSIX delete ignoring read-only (`FileDispositionInf
 **Virus scanner:** Bitdefender checks every file an unsigned program opens for deletion, ~2.5 ms each, one at a time
 for the whole PC — unless the program's own process tree created the file. Measured on D: with files created by an
 unrelated process: Explorer's engine 2,000–2,400 items/s, `nxcopy delete` 370–450 at any worker count. With
-`%ProgramFiles%\Nax-Copy\NaxCopy.exe` excluded as a **process** (On-access, ATC/IDS, Ransomware remediation; a
+`%ProgramFiles%\Nax-Copy\Nax-Copy.exe` excluded as a **process** (On-access, ATC/IDS, Ransomware remediation; a
 *file* exclusion does nothing here), deleting the 10,000 originals of a move took no measurable extra time.
 `tools/Bench-Delete.ps1` creates its test files through WMI for that reason.
 
 ## Elevation (like TeraCopy's admin mode)
 
 Nax-Copy runs unelevated. When a job's target isn't writable for the user (C:\Program Files …) or a move's
-originals can't be deleted (`FolderAccess.NeedsElevation`), the running instance starts a second `NaxCopy.exe`
+originals can't be deleted (`FolderAccess.NeedsElevation`), the running instance starts a second `Nax-Copy.exe`
 through UAC (`runas`) for that one job; declining shows a failed card, "Fehlgeschlagene wiederholen" asks again.
 
 - The job goes to the elevated process as `%LOCALAPPDATA%\NaxCopy\jobs\<guid>.json` plus its SHA-256 on the
@@ -126,7 +126,7 @@ dotnet build NaxCopy.slnx -c Debug
 dotnet run --project tests/NaxCopy.Core.SmokeTests -- --second-volume D:\Data
 pwsh tools/Build-NaxCopy.ps1 [-Version x.y.z]          # tests, publish, DLL, the MSI -> artifacts\installer
 pwsh tools/Build-ShellExt.ps1 -Name handler -OutputName NaxCopyShell   # needs VS Build Tools (C++ workload)
-pwsh tools/Register-Shell.ps1 -AppPath <NaxCopy.exe>   # dev: register the DLL for the current user (overrides the installed one)
+pwsh tools/Register-Shell.ps1 -AppPath <Nax-Copy.exe>   # dev: register the DLL for the current user (overrides the installed one)
 pwsh tools/Register-Shell.ps1 -Unregister
 pwsh tools/Bench.ps1 -Source <folder with many small files> -DestRoot <empty folder>
 pwsh tools/Bench-Delete.ps1 -Root <empty folder>                # delete: Explorer's engine vs nxcopy delete
@@ -148,7 +148,7 @@ published, attaches the MSI, a portable zip (app + CLI, no Explorer takeover) an
 
 Pitfalls:
 - The CLI is `nxcopy.exe`, not `naxcopy.exe`: file names are case-insensitive, and in the shared install folder it
-  overwrote `NaxCopy.exe`/`.dll`. `Build-NaxCopy.ps1` now checks that `NaxCopy.exe` is the app.
+  overwrote `NaxCopy.exe`/`.dll`. `Build-NaxCopy.ps1` now checks that `Nax-Copy.exe` is the app.
 - Explorer keeps `NaxCopyShell.dll` loaded. Never let an installer close Explorer: in 0.1.4 the Restart Manager
   option "close applications" shut down the shell but couldn't restart it (elevated installer vs. the user's
   Explorer: "Application SID does not match Conductor SID") — no taskbar until explorer.exe was killed and restarted.
