@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.9 (2026-10-08)
+
+- Moving to another drive checks each copy before deleting the original: it reads source and copy back and compares
+  them. For a large file on a hard disk this takes about as long as the copy itself, and the card showed nothing of it:
+  the speed sank to "214 B/s" while a 17.5 GB film was read back from a USB disk. The card now says
+  "Prüfe Kopie: 6,2 GB von 17,5 GB" with the speed of the check; the copy speed is kept for when copying goes on.
+- The progress bar and the remaining time include the checks still ahead, so a move to a slow disk no longer sits at
+  "noch 0:37" for minutes.
+- Source and copy are read at the same time when they are on different disks (or both on SSDs), instead of one after
+  the other. On one hard disk they stay one after the other, so the heads don't seek back and forth.
+- Pausing a job also pauses a check in progress.
+- Command-line tool: the speed shown during a large file was "0 B/s"; it shows the copy speed and the check now.
+
 ## 0.1.8 (2026-10-05)
 
 - The program file is now `Nax-Copy.exe` (was `NaxCopy.exe`), matching the product name. The Explorer integration

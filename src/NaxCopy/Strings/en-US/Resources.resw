@@ -56,6 +56,8 @@
   <data name="ProgressRemaining" xml:space="preserve"><value>{0} left</value></data>
   <data name="ProgressSpeed" xml:space="preserve"><value>{0}/s, {1} files/s</value></data>
   <data name="ProgressSpeedBytes" xml:space="preserve"><value>{0}/s</value></data>
+  <data name="ProgressVerifying" xml:space="preserve"><value>checking the copy: {0} of {1}</value></data>
+  <data name="ProgressVerifyingPercent" xml:space="preserve"><value>checking a copy: {0}</value></data>
   <data name="RemoveJobButton.Content" xml:space="preserve"><value>Remove from list</value></data>
   <data name="RemoveJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Removes this job from the list. The copied files stay.</value></data>
   <data name="Resume" xml:space="preserve"><value>Resume</value></data>

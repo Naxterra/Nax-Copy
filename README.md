@@ -48,6 +48,8 @@ instance: 14 ms.
 - Errors are collected and the job continues; sharing violations are retried. Pause, resume and cancel work mid-file.
 - Verification (optional; always on for cross-drive moves before the source is deleted): XXH128 of the source and of
   the copy read back with `FILE_FLAG_NO_BUFFERING`, so the copy is read from the disk rather than from the cache.
+  Both are read at the same time unless they share a hard disk. The card shows the check ("Prüfe Kopie: 6,2 GB von
+  17,5 GB") with its own speed, and the bar and remaining time include it.
 - Same-drive moves are renames. Folder timestamps and attributes are set after the files. Junctions and directory
   symlinks are not followed. Paths longer than 260 characters work.
 - Queue: jobs that share a physical disk run one after another ("Start now" overrides); others run side by side.

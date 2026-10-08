@@ -9,6 +9,7 @@ namespace NaxCopy;
 public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
 {
     private readonly TransferRate _rate = new();
+    private readonly TransferRate _verifyRate = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -74,6 +75,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         CurrentFile = p.CurrentFile ?? "";
 
         _rate.Update(p);
+        _verifyRate.UpdateVerify(p);
 
         if (result is not null)
         {
@@ -129,14 +131,32 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
                 if (_rate.Remaining(p) is { } remaining)
                     parts.Add(L.Format("ProgressRemaining", Duration(remaining)));
             }
-            else if (!IsPaused && p.Elapsed.TotalSeconds > 1)
+            else if (!isDelete)
             {
-                // Files per second only while it says something (small files); during a large file it would read "0".
-                parts.Add(_rate.FilesPerSecond >= 1
-                    ? L.Format("ProgressSpeed", ByteFormat.Format(_rate.BytesPerSecond), N((long)Math.Round(_rate.FilesPerSecond)))
-                    : L.Format("ProgressSpeedBytes", ByteFormat.Format(_rate.BytesPerSecond)));
-                if (_rate.Remaining(p) is { } remaining)
-                    parts.Add(L.Format("ProgressRemaining", Duration(remaining)));
+                // A large file being read back after its copy: say so, with its own speed, instead of a copy speed sinking to 0 B/s.
+                var checking = p.VerifyingBytes >= CopyTuning.DefaultLargeFileThreshold;
+                var checkingOnly = checking && !p.Copying;
+                if (checkingOnly)
+                    parts.Add(L.Format("ProgressVerifying", ByteFormat.Format(p.VerifyingDone), ByteFormat.Format(p.VerifyingBytes)));
+                if (!IsPaused && p.Elapsed.TotalSeconds > 1)
+                {
+                    if (checkingOnly)
+                    {
+                        if (_verifyRate.HasRate)
+                            parts.Add(L.Format("ProgressSpeedBytes", ByteFormat.Format(_verifyRate.BytesPerSecond)));
+                    }
+                    else
+                    {
+                        // Files per second only while it says something (small files); during a large file it would read "0".
+                        parts.Add(_rate.FilesPerSecond >= 1
+                            ? L.Format("ProgressSpeed", ByteFormat.Format(_rate.BytesPerSecond), N((long)Math.Round(_rate.FilesPerSecond)))
+                            : L.Format("ProgressSpeedBytes", ByteFormat.Format(_rate.BytesPerSecond)));
+                        if (checking)
+                            parts.Add(L.Format("ProgressVerifyingPercent", ((double)p.VerifyingDone / p.VerifyingBytes).ToString("P0", CultureInfo.CurrentCulture)));
+                    }
+                    if (_rate.Remaining(p, _verifyRate) is { } remaining)
+                        parts.Add(L.Format("ProgressRemaining", Duration(remaining)));
+                }
             }
             if (p.FilesFailed > 0)
                 parts.Add(L.Plural("ProgressErrors", p.FilesFailed, N(p.FilesFailed)));

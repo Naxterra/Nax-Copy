@@ -128,6 +128,54 @@ try
     result = await Run(new CopyRequest([src], verified, CopyMode.Copy), new CopyOptions { Verify = true });
     Check(result.FilesVerified == fileCount && result.Failures.Count == 0, $"verify checks every file ({result.FilesVerified}/{fileCount})");
 
+    // Verify progress: a large file being read back shows as "checking", and every check settles at the end
+    var bigVerify = Path.Combine(root, "verify-big");
+    Directory.CreateDirectory(bigVerify);
+    using (var large = File.Create(Path.Combine(bigVerify, "large.bin")))
+    {
+        var chunk = new byte[4 * 1024 * 1024];
+        var random = new Random(11);
+        for (var i = 0; i < 96; i++)
+        {
+            random.NextBytes(chunk);
+            large.Write(chunk);
+        }
+    }
+    var verifyJob = new CopyJob(new CopyRequest([bigVerify], Path.Combine(root, "verify-big-dst"), CopyMode.Copy), new CopyOptions { Verify = true, Tuning = smallLargeThreshold });
+    var verifyRun = verifyJob.RunAsync();
+    ProgressSnapshot? seenChecking = null;
+    while (!verifyRun.IsCompleted)
+    {
+        var s = verifyJob.Progress.Snapshot();
+        if (s is { IsVerifying: true, Copying: false, VerifyingDone: > 0 })
+            seenChecking ??= s;
+        await Task.Delay(2);
+    }
+    result = await verifyRun;
+    var settled = verifyJob.Progress.Snapshot();
+    Check(seenChecking is { VerifyingBytes: 384L * 1024 * 1024 } && seenChecking.Value.BytesDone == seenChecking.Value.TotalBytes && seenChecking.Value.Fraction is > 0.5 and < 1,
+        $"checking a large copy is visible: {seenChecking?.VerifyingDone / 1048576} of {seenChecking?.VerifyingBytes / 1048576} MB, bar at {seenChecking?.Fraction:P0}");
+    Check(result.FilesVerified == 1 && settled is { VerifyingBytes: 0, VerifyingDone: 0, Fraction: 1 } && settled.BytesVerified == settled.VerifyTotalBytes && settled.BytesCompared == settled.VerifyTotalBytes,
+        $"check settles: {settled.BytesVerified} of {settled.VerifyTotalBytes} checked, {settled.BytesCompared} compared, nothing in flight");
+
+    result = await Run(new CopyRequest([src], verified, CopyMode.Copy), new CopyOptions { Verify = true, Conflict = ConflictPolicy.Skip });
+    Check(result.FilesSkipped == fileCount, $"verify + skip: all {result.FilesSkipped} skipped");
+    var skipJob = new CopyJob(new CopyRequest([src], verified, CopyMode.Copy), new CopyOptions { Verify = true, Conflict = ConflictPolicy.Skip, Tuning = smallLargeThreshold });
+    await skipJob.RunAsync();
+    var skipped = skipJob.Progress.Snapshot();
+    Check(skipped.Fraction == 1 && skipped.BytesVerified == skipped.VerifyTotalBytes && skipped.BytesCompared == 0,
+        $"skipped files leave nothing to check (bar {skipped.Fraction:P0}, {skipped.BytesCompared} compared)");
+
+    var differs = Path.Combine(root, "differs.bin");
+    File.WriteAllBytes(differs, File.ReadAllBytes(Path.Combine(src, "big.bin")));
+    long verifyReads = 0;
+    Check(FileVerifier.Matches(Path.Combine(src, "big.bin"), differs, parallel: true, progress: (n, _) => Interlocked.Add(ref verifyReads, n)) && verifyReads == 2 * new FileInfo(differs).Length,
+        $"parallel check: equal files match, both read in full ({verifyReads} bytes)");
+    using (var stream = File.OpenWrite(differs)) { stream.Position = 2 * 1024 * 1024; stream.WriteByte(0x5A); }
+    Check(!FileVerifier.Matches(Path.Combine(src, "big.bin"), differs, parallel: true) && !FileVerifier.Matches(Path.Combine(src, "big.bin"), differs),
+        "parallel and sequential check both catch one changed byte");
+    File.Delete(differs);
+
     // Locked source: failure is recorded, the rest is copied
     var lockedDst = Path.Combine(root, "locked-dst");
     using (File.Open(Path.Combine(src, "dir4", "sub4", "file1.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -197,6 +245,36 @@ try
     rate.Update(Snap(65, 10_000, 10_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024, JobState.Paused)); // one minute paused
     rate.Update(Snap(65.5, 11_000, 11_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024));
     Check(rate.FilesPerSecond > 1_500, $"a pause doesn't drag the rate down afterwards ({rate.FilesPerSecond:N0} files/s)");
+
+    // Case from a real job (2026-10-08): move of 2 files, 24.4 GB, to a USB hard disk. The first 17.5 GB file is copied
+    // at ~150 MB/s and then read back for the check; the card showed "214 B/s" with no hint of what was going on.
+    const long GB = 1024 * MB;
+    ProgressSnapshot Move(double seconds, long bytesDone, long verified, long verifying, long verifyingDone, bool copying) =>
+        new(JobState.Running, 2, (long)(24.4 * GB), 0, bytesDone, 0, 0, 0, bytesDone, null, TimeSpan.FromSeconds(seconds),
+            VerifyTotalBytes: (long)(24.4 * GB), BytesVerified: verified, VerifyingBytes: verifying, VerifyingDone: verifyingDone, BytesCompared: verified, Copying: copying);
+    rate = new TransferRate();
+    var check = new TransferRate();
+    long firstFile = (long)(17.5 * GB);
+    for (var t = 0; t <= 20; t++) // copying the first file
+    {
+        var s = Move(t * 0.5, firstFile - (long)((20 - t) * 0.5 * 150 * MB), 0, 0, 0, copying: true);
+        rate.Update(s);
+        check.UpdateVerify(s);
+    }
+    ProgressSnapshot checkSnap = default;
+    for (var t = 1; t <= 60; t++) // 30 s of reading it back at 90 MB/s, nothing copying
+    {
+        var done = (long)(t * 0.5 * 90 * MB);
+        checkSnap = Move(10 + t * 0.5, firstFile, done, firstFile, done, copying: false);
+        rate.Update(checkSnap);
+        check.UpdateVerify(checkSnap);
+    }
+    Check(Math.Abs(rate.BytesPerSecond / MB - 150) < 1, $"while only checking, the copy rate holds ({rate.BytesPerSecond / MB:N0} MB/s, was 214 B/s)");
+    Check(check.HasRate && Math.Abs(check.BytesPerSecond / MB - 90) < 1, $"the check has its own rate ({check.BytesPerSecond / MB:N0} MB/s)");
+    var left = rate.Remaining(checkSnap, check);
+    var expected = (24.4 * GB - firstFile) / (150.0 * MB) + (24.4 * GB - (30 * 90 * MB)) / (90.0 * MB);
+    Check(left is { } l && Math.Abs(l.TotalSeconds - expected) < 5, $"remaining time includes the checks still ahead ({left}, expected {TimeSpan.FromSeconds(expected)})");
+    Check(checkSnap.Fraction is > 0.4 and < 0.5, $"the bar counts copying and checking ({checkSnap.Fraction:P0})");
 
     // Write access check (what the Explorer handler and the new-job dialog rely on)
     var denied = Path.Combine(root, "no-write");

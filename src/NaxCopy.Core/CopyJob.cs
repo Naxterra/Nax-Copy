@@ -22,6 +22,7 @@ public sealed unsafe partial class CopyJob
     private CancellationToken _cancellation;
     private int* _cancelFlag;
     private bool _verify;
+    private bool _verifyInParallel;
 
     public CopyJob(CopyRequest request, CopyOptions? options = null)
     {
@@ -103,14 +104,27 @@ public sealed unsafe partial class CopyJob
 
             var copies = plan.Files.Where(static f => !f.Rename).ToList();
             _verify = Options.Verify || (plan.Mode == CopyMode.Move && copies.Count > 0);
+            if (_verify)
+                Progress.VerifyTotalReads = 2 * plan.TotalBytes;
             Progress.State = IsPaused ? JobState.Paused : JobState.Running;
 
             CreateDirectories(plan);
 
             var firstSource = plan.Files.FirstOrDefault()?.Source ?? plan.Directories.FirstOrDefault()?.Source;
-            _tuning = Options.Tuning ?? (firstSource is null
-                ? _tuning
-                : CopyTuning.For(VolumeProbe.Probe(firstSource), VolumeProbe.Probe(plan.Destination)));
+            if (firstSource is not null)
+            {
+                var sourceMedia = VolumeProbe.Probe(firstSource);
+                var destinationMedia = VolumeProbe.Probe(plan.Destination);
+                _tuning = Options.Tuning ?? CopyTuning.For(sourceMedia, destinationMedia);
+                // Reading source and copy at once halves the check when they are on different disks; on one hard disk
+                // (or one whose kind is unknown) the two reads would make the heads seek between them.
+                _verifyInParallel = !sourceMedia.SharesDiskWith(destinationMedia)
+                    || (sourceMedia.Kind == MediaKind.Ssd && destinationMedia.Kind == MediaKind.Ssd);
+            }
+            else if (Options.Tuning is not null)
+            {
+                _tuning = Options.Tuning;
+            }
 
             // Renames are metadata-only; do them first and one at a time.
             RunWorkers([plan.Files.Where(static f => f.Rename).ToList()], 1);
@@ -202,14 +216,15 @@ public sealed unsafe partial class CopyJob
             var index = Interlocked.Increment(ref next.Value);
             if (index >= list.Count)
                 return;
+            LargeCopyState? state = null;
             try
             {
-                Process(list[index]);
+                Process(list[index], state = new LargeCopyState(this));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Anything unexpected fails this file only; a worker thread must never take the process down.
-                Fail(list[index], list[index].Target, ex.Message, ex.HResult & 0xFFFF, 0);
+                Fail(list[index], list[index].Target, ex.Message, ex.HResult & 0xFFFF, state);
             }
             catch (OperationCanceledException)
             {
@@ -218,13 +233,12 @@ public sealed unsafe partial class CopyJob
         }
     }
 
-    private void Process(PlannedFile file)
+    private void Process(PlannedFile file, LargeCopyState state)
     {
         Progress.CurrentFile = file.Source;
         var target = file.Target;
         var overwrite = false;
         var attempt = 0;
-        var state = new LargeCopyState(this);
 
         while (true)
         {
@@ -234,7 +248,16 @@ public sealed unsafe partial class CopyJob
                 state.Reported = 0;
             }
 
-            var code = file.Rename ? MoveOnce(file.Source, target, overwrite) : CopyOnce(file, target, overwrite, state);
+            int code;
+            Interlocked.Increment(ref Progress.Copying);
+            try
+            {
+                code = file.Rename ? MoveOnce(file.Source, target, overwrite) : CopyOnce(file, target, overwrite, state);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref Progress.Copying);
+            }
             if (code == 0)
                 break;
 
@@ -243,13 +266,13 @@ public sealed unsafe partial class CopyJob
                 switch (ResolveConflict(file, target))
                 {
                     case ConflictAction.Skip:
-                        Complete(file, ItemOutcome.Skipped, state.Reported);
+                        Complete(file, ItemOutcome.Skipped, state);
                         return;
                     case ConflictAction.KeepBoth:
                         target = PathNames.Unique(target);
                         continue;
                     case ConflictAction.Overwrite when file.IsDirectory:
-                        Fail(file, target, "A folder cannot replace an existing file.", code, state.Reported);
+                        Fail(file, target, "A folder cannot replace an existing file.", code, state);
                         return;
                     case ConflictAction.Overwrite:
                         ClearBlockingAttributes(target);
@@ -267,7 +290,7 @@ public sealed unsafe partial class CopyJob
                 continue;
             }
 
-            Fail(file, target, new Win32Exception(code).Message, code, state.Reported);
+            Fail(file, target, new Win32Exception(code).Message, code, state);
             return;
         }
 
@@ -275,9 +298,9 @@ public sealed unsafe partial class CopyJob
         {
             try
             {
-                if (!FileVerifier.Matches(file.Source, target, _cancellation))
+                if (!Verify(file, target, state))
                 {
-                    Fail(file, target, "Verification failed: the copy differs from the source.", 0, state.Reported, verification: true);
+                    Fail(file, target, "Verification failed: the copy differs from the source.", 0, state, verification: true);
                     return;
                 }
                 Interlocked.Increment(ref Progress.FilesVerified);
@@ -288,7 +311,7 @@ public sealed unsafe partial class CopyJob
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Fail(file, target, "Verification failed: " + ex.Message, ex.HResult & 0xFFFF, state.Reported, verification: true);
+                Fail(file, target, "Verification failed: " + ex.Message, ex.HResult & 0xFFFF, state, verification: true);
                 return;
             }
         }
@@ -302,12 +325,12 @@ public sealed unsafe partial class CopyJob
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Fail(file, target, "Copied, but the source could not be deleted: " + ex.Message, ex.HResult & 0xFFFF, state.Reported);
+                Fail(file, target, "Copied, but the source could not be deleted: " + ex.Message, ex.HResult & 0xFFFF, state);
                 return;
             }
         }
 
-        Complete(file, ItemOutcome.Copied, state.Reported);
+        Complete(file, ItemOutcome.Copied, state);
     }
 
     private int CopyOnce(PlannedFile file, string target, bool overwrite, LargeCopyState state)
@@ -342,10 +365,58 @@ public sealed unsafe partial class CopyJob
             ? 0
             : Marshal.GetLastPInvokeError();
 
+    /// <summary>Reads source and copy back and compares them, counting the reads into the progress. Pausing the job pauses the check.</summary>
+    private bool Verify(PlannedFile file, string target, LargeCopyState state)
+    {
+        var expected = 2 * file.Size;
+        long sourceRead = 0, targetRead = 0, read = 0;
+        var gate = new Lock();
+        Interlocked.Add(ref Progress.VerifyingReads, expected);
+        try
+        {
+            return FileVerifier.Matches(file.Source, target, _cancellation, _verifyInParallel, (bytes, isCopy) =>
+            {
+                long delta;
+                lock (gate)
+                {
+                    if (isCopy)
+                        targetRead += bytes;
+                    else
+                        sourceRead += bytes;
+                    // Read at the same time, the check is as far as the slower of the two (a source on an SSD is
+                    // through long before the copy on a hard disk); one after the other, both reads take their time.
+                    var now = _verifyInParallel ? 2 * Math.Min(sourceRead, targetRead) : sourceRead + targetRead;
+                    delta = now - read;
+                    read = now;
+                }
+                if (delta != 0)
+                {
+                    Interlocked.Add(ref Progress.VerifyingDoneReads, delta);
+                    Interlocked.Add(ref Progress.VerifiedReads, delta);
+                    Interlocked.Add(ref Progress.ComparedReads, delta);
+                }
+                if (!_running.IsSet)
+                    _running.Wait(_cancellation);
+            });
+        }
+        finally
+        {
+            // Whatever happened, this file's share of the check is settled now.
+            long done;
+            lock (gate)
+                done = read;
+            Interlocked.Add(ref Progress.VerifyingReads, -expected);
+            Interlocked.Add(ref Progress.VerifyingDoneReads, -done);
+            Interlocked.Add(ref Progress.VerifiedReads, expected - done);
+            state.VerifyCounted = true;
+        }
+    }
+
     private sealed class LargeCopyState(CopyJob job)
     {
         public readonly CopyJob Job = job;
         public long Reported;
+        public bool VerifyCounted;
     }
 
     [UnmanagedCallersOnly]
@@ -419,10 +490,11 @@ public sealed unsafe partial class CopyJob
         }
     }
 
-    private void Complete(PlannedFile file, ItemOutcome outcome, long reported)
+    private void Complete(PlannedFile file, ItemOutcome outcome, LargeCopyState state)
     {
         var size = file.Rename ? 0 : file.Size;
-        Interlocked.Add(ref Progress.BytesDone, size - reported);
+        Interlocked.Add(ref Progress.BytesDone, size - state.Reported);
+        SettleVerify(file, state);
         if (outcome == ItemOutcome.Skipped)
         {
             Interlocked.Increment(ref Progress.FilesSkipped);
@@ -435,12 +507,23 @@ public sealed unsafe partial class CopyJob
         Interlocked.Increment(ref Progress.FilesDone);
     }
 
-    private void Fail(PlannedFile file, string target, string message, int code, long reported, bool verification = false)
+    private void Fail(PlannedFile file, string target, string message, int code, LargeCopyState? state, bool verification = false)
     {
-        Interlocked.Add(ref Progress.BytesDone, (file.Rename ? 0 : file.Size) - reported);
+        Interlocked.Add(ref Progress.BytesDone, (file.Rename ? 0 : file.Size) - (state?.Reported ?? 0));
+        SettleVerify(file, state);
         Interlocked.Increment(ref Progress.FilesDone);
         _failures.Enqueue(new ItemFailure(file.Source, target, message, code, verification));
         Interlocked.Increment(ref Progress.FilesFailed);
+    }
+
+    /// <summary>A file that ends without being checked (skipped, failed) no longer has a check ahead of it.</summary>
+    private void SettleVerify(PlannedFile file, LargeCopyState? state)
+    {
+        if (!_verify || file.Rename || state is { VerifyCounted: true })
+            return;
+        Interlocked.Add(ref Progress.VerifiedReads, 2 * file.Size);
+        if (state is not null)
+            state.VerifyCounted = true;
     }
 
     private void AddFailure(ItemFailure failure)

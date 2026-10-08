@@ -56,6 +56,8 @@ S = {
     "ProgressSpeed": ("{0}/s, {1} files/s", "{0}/s, {1} Dateien/s"),
     "ProgressSpeedBytes": ("{0}/s", "{0}/s"),
     "ProgressRemaining": ("{0} left", "noch {0}"),
+    "ProgressVerifying": ("checking the copy: {0} of {1}", "Prüfe Kopie: {0} von {1}"),
+    "ProgressVerifyingPercent": ("checking a copy: {0}", "prüfe Kopie: {0}"),
     "ProgressErrors": ("{0} errors", "{0} Fehler"),
     "ProgressErrorsOne": ("{0} error", "{0} Fehler"),
     "DoneCopied": ("{0} copied", "{0} kopiert"),

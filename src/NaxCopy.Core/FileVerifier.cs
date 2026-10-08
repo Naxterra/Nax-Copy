@@ -14,17 +14,39 @@ public static unsafe class FileVerifier
     private const int BufferSize = 1024 * 1024;
     private const int Alignment = 4096; // multiple of every sector size in use (512 and 4K)
 
-    public static bool Matches(string source, string target, CancellationToken cancellationToken = default) =>
-        Hash(source, unbuffered: false, cancellationToken) == Hash(target, unbuffered: true, cancellationToken);
+    /// <param name="parallel">Read both files at once. Only when they are on different disks (or SSDs): two reads on one hard disk make its heads seek back and forth.</param>
+    /// <param name="progress">Called with the bytes of each chunk read and whether it was the copy's (true) or the source's; may be called from two threads.</param>
+    public static bool Matches(string source, string target, CancellationToken cancellationToken = default, bool parallel = false, Action<long, bool>? progress = null)
+    {
+        Action<long>? sourceProgress = progress is null ? null : n => progress(n, false);
+        Action<long>? targetProgress = progress is null ? null : n => progress(n, true);
+        if (!parallel)
+            return Hash(source, unbuffered: false, cancellationToken, sourceProgress) == Hash(target, unbuffered: true, cancellationToken, targetProgress);
 
-    public static UInt128 Hash(string path, bool unbuffered, CancellationToken cancellationToken = default)
+        var sourceHash = Task.Factory.StartNew(() => Hash(source, unbuffered: false, cancellationToken, sourceProgress),
+            cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        UInt128 targetHash;
+        try
+        {
+            targetHash = Hash(target, unbuffered: true, cancellationToken, targetProgress);
+        }
+        catch
+        {
+            // Don't leave the source read running (and its exception unobserved) behind a failed target read.
+            try { sourceHash.Wait(cancellationToken); } catch { }
+            throw;
+        }
+        return sourceHash.GetAwaiter().GetResult() == targetHash;
+    }
+
+    public static UInt128 Hash(string path, bool unbuffered, CancellationToken cancellationToken = default, Action<long>? progress = null)
     {
         var buffer = (byte*)NativeMemory.AlignedAlloc(BufferSize, Alignment);
         try
         {
             using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 FileOptions.SequentialScan | (unbuffered ? NoBuffering : FileOptions.None));
-            return Hash(handle, new Span<byte>(buffer, BufferSize), cancellationToken);
+            return Hash(handle, new Span<byte>(buffer, BufferSize), cancellationToken, progress);
         }
         finally
         {
@@ -32,7 +54,7 @@ public static unsafe class FileVerifier
         }
     }
 
-    private static UInt128 Hash(SafeFileHandle handle, Span<byte> buffer, CancellationToken cancellationToken)
+    private static UInt128 Hash(SafeFileHandle handle, Span<byte> buffer, CancellationToken cancellationToken, Action<long>? progress)
     {
         var hasher = new XxHash128();
         long offset = 0;
@@ -42,6 +64,7 @@ public static unsafe class FileVerifier
             cancellationToken.ThrowIfCancellationRequested();
             hasher.Append(buffer[..read]);
             offset += read;
+            progress?.Invoke(read);
             if (read < buffer.Length)
                 break; // end of file; another unbuffered read at this unaligned offset would fail
         }

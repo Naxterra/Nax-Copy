@@ -20,27 +20,41 @@ public sealed class TransferRate
     public double BytesPerSecond { get; private set; }
     public double FilesPerSecond { get; private set; }
 
-    public void Update(ProgressSnapshot p)
+    /// <summary>False until two samples with work between them have been seen.</summary>
+    public bool HasRate => _primed;
+
+    /// <summary>
+    /// The copy rate. While the job only checks copies (nothing is being copied), the rate holds its last value like
+    /// during a pause: reading a 20 GB copy back from a hard disk would otherwise drag it down to "0 B/s".
+    /// </summary>
+    public void Update(ProgressSnapshot p) =>
+        Update(p.Elapsed, p.BytesDone, p.FilesDone, hold: p.State == JobState.Paused || (!p.Copying && p.IsVerifying));
+
+    /// <summary>The speed of the check: bytes read back and compared, held while nothing is being checked.</summary>
+    public void UpdateVerify(ProgressSnapshot p) =>
+        Update(p.Elapsed, p.BytesCompared, 0, hold: p.State == JobState.Paused || !p.IsVerifying);
+
+    private void Update(TimeSpan elapsed, long bytes, long files, bool hold)
     {
         if (!_hasBaseline)
         {
             // The first sample is only the starting point; a rate needs two.
-            Remember(p);
+            Remember(elapsed, bytes, files);
             _hasBaseline = true;
             return;
         }
-        var seconds = (p.Elapsed - _lastElapsed).TotalSeconds;
-        if (p.State == JobState.Paused)
+        var seconds = (elapsed - _lastElapsed).TotalSeconds;
+        if (hold)
         {
-            // Paused time must not count as "no progress" once the job resumes.
-            Remember(p);
+            // Time without this kind of work must not count as "no progress" once it goes on.
+            Remember(elapsed, bytes, files);
             return;
         }
         if (seconds < 0.2)
             return;
 
-        var bytesRate = Math.Max(0, (p.BytesDone - _lastBytes) / seconds);
-        var filesRate = Math.Max(0, (p.FilesDone - _lastFiles) / seconds);
+        var bytesRate = Math.Max(0, (bytes - _lastBytes) / seconds);
+        var filesRate = Math.Max(0, (files - _lastFiles) / seconds);
         if (!_primed)
         {
             BytesPerSecond = bytesRate;
@@ -53,35 +67,48 @@ public sealed class TransferRate
             BytesPerSecond += (bytesRate - BytesPerSecond) * weight;
             FilesPerSecond += (filesRate - FilesPerSecond) * weight;
         }
-        Remember(p);
+        Remember(elapsed, bytes, files);
     }
 
     /// <summary>
     /// Remaining time: by bytes while the remaining files are large on average (a 2 GB file copying at 20 MB/s),
     /// by file count while they are small (thousands of 10 KB files, where the per-file cost decides).
+    /// By bytes, the check still ahead is added at <paramref name="verify"/>'s speed (the copy speed until a check has run);
+    /// by count it is already in the file rate, since a file counts once it is checked.
     /// </summary>
-    public TimeSpan? Remaining(ProgressSnapshot p)
+    public TimeSpan? Remaining(ProgressSnapshot p, TransferRate? verify = null)
     {
         var remainingFiles = p.TotalFiles - p.FilesDone;
         var remainingBytes = Math.Max(0, p.TotalBytes - p.BytesDone);
+        var remainingVerify = Math.Max(0, p.VerifyTotalBytes - p.BytesVerified);
         if (remainingFiles <= 0 || !_primed)
             return null;
 
         double seconds;
-        if (remainingBytes / remainingFiles >= SmallFileBytes || FilesPerSecond <= 0)
-            seconds = BytesPerSecond > 0 ? remainingBytes / BytesPerSecond : double.NaN;
+        // Copied but still being checked is large work too: the last 20 GB file after its copy is not a "small file".
+        if (Math.Max(remainingBytes, remainingVerify) / remainingFiles >= SmallFileBytes || FilesPerSecond <= 0)
+        {
+            seconds = remainingBytes == 0 ? 0 : BytesPerSecond > 0 ? remainingBytes / BytesPerSecond : double.NaN;
+            if (remainingVerify > 0)
+            {
+                var verifyRate = verify is { _primed: true, BytesPerSecond: > 0 } ? verify.BytesPerSecond : BytesPerSecond;
+                seconds += verifyRate > 0 ? remainingVerify / verifyRate : double.NaN;
+            }
+        }
         else
+        {
             seconds = remainingFiles / FilesPerSecond;
+        }
 
         return double.IsFinite(seconds) && seconds >= 0 && seconds < TimeSpan.FromDays(7).TotalSeconds
             ? TimeSpan.FromSeconds(seconds)
             : null;
     }
 
-    private void Remember(ProgressSnapshot p)
+    private void Remember(TimeSpan elapsed, long bytes, long files)
     {
-        _lastBytes = p.BytesDone;
-        _lastFiles = p.FilesDone;
-        _lastElapsed = p.Elapsed;
+        _lastBytes = bytes;
+        _lastFiles = files;
+        _lastElapsed = elapsed;
     }
 }

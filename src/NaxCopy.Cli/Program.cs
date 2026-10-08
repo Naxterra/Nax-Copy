@@ -108,7 +108,8 @@ static async Task<int> RunCopy(CopyMode mode, string[] args)
         if (p.State is JobState.Running or JobState.Paused)
         {
             lock (Console.Out)
-                Console.Write($"\r{p.Fraction,6:P1}  {p.FilesDone:N0}/{p.TotalFiles:N0} files  {ByteFormat.Format(p.BytesDone)}/{ByteFormat.Format(p.TotalBytes)}  {ByteFormat.Format(p.BytesCopied / Math.Max(0.001, p.Elapsed.TotalSeconds))}/s   ");
+                Console.Write($"\r{p.Fraction,6:P1}  {p.FilesDone:N0}/{p.TotalFiles:N0} files  {ByteFormat.Format(p.BytesDone)}/{ByteFormat.Format(p.TotalBytes)}  {ByteFormat.Format(p.BytesDone / Math.Max(0.001, p.Elapsed.TotalSeconds))}/s" +
+                    (p.IsVerifying ? $"  checking {ByteFormat.Format(p.VerifyingDone)}/{ByteFormat.Format(p.VerifyingBytes)}" : "") + "   ");
         }
     }
 
