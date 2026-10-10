@@ -40,13 +40,21 @@ public sealed unsafe partial class CopyJob
         Progress.State = IsPaused ? JobState.Paused : JobState.Running;
 
         var workers = Options.Tuning?.SmallFileWorkers ?? DeleteWorkers(request.Sources[0]);
-        RunDeleteWorkers(files, workers);
-        // All subfolders of a folder are on deeper levels, so the folders of one level can go at the same time.
-        foreach (var level in folders.GroupBy(static f => Depth(f.Path)).OrderByDescending(static g => g.Key))
+        Progress.Copying.Enter(); // the rate of a delete is measured against the time spent deleting
+        try
         {
-            if (cancellationToken.IsCancellationRequested)
-                return;
-            RunDeleteWorkers([.. level], workers);
+            RunDeleteWorkers(files, workers);
+            // All subfolders of a folder are on deeper levels, so the folders of one level can go at the same time.
+            foreach (var level in folders.GroupBy(static f => Depth(f.Path)).OrderByDescending(static g => g.Key))
+            {
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+                RunDeleteWorkers([.. level], workers);
+            }
+        }
+        finally
+        {
+            Progress.Copying.Exit();
         }
 
         if (!cancellationToken.IsCancellationRequested && request.Destination.Length > 0)

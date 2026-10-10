@@ -8,6 +8,9 @@ namespace NaxCopy.Core;
 /// <param name="VerifyingDone">Of <paramref name="VerifyingBytes"/>, the part checked so far.</param>
 /// <param name="BytesCompared">Bytes actually read back and compared so far (the speed of the check; skipped files don't count).</param>
 /// <param name="Copying">A worker is inside a copy right now (false while every busy worker is only checking).</param>
+/// <param name="WorkingTime">Time during which at least one worker was copying (deleting, for a delete job). The copy rate is measured
+/// against this, so the time spent checking or waiting for a conflict answer doesn't drag it down.</param>
+/// <param name="VerifyingTime">Time during which at least one worker was checking a copy; the rate of the check is measured against it.</param>
 public readonly record struct ProgressSnapshot(
     JobState State,
     long TotalFiles,
@@ -25,7 +28,9 @@ public readonly record struct ProgressSnapshot(
     long VerifyingBytes = 0,
     long VerifyingDone = 0,
     long BytesCompared = 0,
-    bool Copying = true)
+    bool Copying = true,
+    TimeSpan WorkingTime = default,
+    TimeSpan VerifyingTime = default)
 {
     /// <summary>Copying and checking together: a move to a slow disk spends about as long reading the copy back as writing it.</summary>
     public double Fraction =>
@@ -57,7 +62,14 @@ public sealed class CopyProgress
     internal long VerifyingReads;
     internal long VerifyingDoneReads;
     internal long ComparedReads;
-    internal int Copying;
+    internal readonly ActivityClock Copying;
+    internal readonly ActivityClock Verifying;
+
+    public CopyProgress()
+    {
+        Copying = new ActivityClock(Clock);
+        Verifying = new ActivityClock(Clock);
+    }
 
     public ProgressSnapshot Snapshot() => new(
         State,
@@ -76,5 +88,48 @@ public sealed class CopyProgress
         Interlocked.Read(ref VerifyingReads) / 2,
         Interlocked.Read(ref VerifyingDoneReads) / 2,
         Interlocked.Read(ref ComparedReads) / 2,
-        Volatile.Read(ref Copying) > 0);
+        Copying.IsActive,
+        Copying.Elapsed,
+        Verifying.Elapsed);
+}
+
+/// <summary>
+/// Adds up the time during which at least one worker is inside some kind of work (any number of workers at once count
+/// once), on the job's clock. Enter/Exit pairs may overlap between threads.
+/// </summary>
+internal sealed class ActivityClock(Stopwatch clock)
+{
+    private readonly Lock _gate = new();
+    private int _active;
+    private TimeSpan _since;
+    private TimeSpan _total;
+
+    public bool IsActive => Volatile.Read(ref _active) > 0;
+
+    public TimeSpan Elapsed
+    {
+        get
+        {
+            lock (_gate)
+                return _active > 0 ? _total + (clock.Elapsed - _since) : _total;
+        }
+    }
+
+    public void Enter()
+    {
+        lock (_gate)
+        {
+            if (_active++ == 0)
+                _since = clock.Elapsed;
+        }
+    }
+
+    public void Exit()
+    {
+        lock (_gate)
+        {
+            if (--_active == 0)
+                _total += clock.Elapsed - _since;
+        }
+    }
 }

@@ -24,16 +24,19 @@ public sealed class TransferRate
     public bool HasRate => _primed;
 
     /// <summary>
-    /// The copy rate. While the job only checks copies (nothing is being copied), the rate holds its last value like
-    /// during a pause: reading a 20 GB copy back from a hard disk would otherwise drag it down to "0 B/s".
+    /// The copy rate, measured against the time something was being copied (<see cref="ProgressSnapshot.WorkingTime"/>).
+    /// While the job only checks copies, that clock stands still and the rate keeps its value: reading a 20 GB copy back
+    /// from a hard disk once dragged it down to "214 B/s", and a sample that was half check, half copy made it dip after
+    /// every check.
     /// </summary>
     public void Update(ProgressSnapshot p) =>
-        Update(p.Elapsed, p.BytesDone, p.FilesDone, hold: p.State == JobState.Paused || (!p.Copying && p.IsVerifying));
+        Update(p.WorkingTime, p.BytesDone, p.FilesDone, hold: p.State == JobState.Paused);
 
-    /// <summary>The speed of the check: bytes read back and compared, held while nothing is being checked.</summary>
+    /// <summary>The speed of the check: bytes read back and compared, against the time something was being checked.</summary>
     public void UpdateVerify(ProgressSnapshot p) =>
-        Update(p.Elapsed, p.BytesCompared, 0, hold: p.State == JobState.Paused || !p.IsVerifying);
+        Update(p.VerifyingTime, p.BytesCompared, 0, hold: p.State == JobState.Paused);
 
+    /// <param name="elapsed">The clock of this kind of work; it only runs while the work does, so idle time never counts.</param>
     private void Update(TimeSpan elapsed, long bytes, long files, bool hold)
     {
         if (!_hasBaseline)

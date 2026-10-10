@@ -228,7 +228,7 @@ try
     // a large file streaming from Google Drive at 22.9 MB/s. Old estimate: 2:22:30 (file rate ~0). Right: ~1.5 min.
     const long MB = 1024 * 1024;
     ProgressSnapshot Snap(double seconds, long filesDone, long bytesDone, long totalFiles, long totalBytes, JobState state = JobState.Running) =>
-        new(state, totalFiles, totalBytes, filesDone, bytesDone, filesDone, 0, 0, bytesDone, null, TimeSpan.FromSeconds(seconds));
+        new(state, totalFiles, totalBytes, filesDone, bytesDone, filesDone, 0, 0, bytesDone, null, TimeSpan.FromSeconds(seconds), WorkingTime: TimeSpan.FromSeconds(seconds));
     var rate = new TransferRate();
     for (var t = 0; t <= 20; t++)
         rate.Update(Snap(100 + t * 0.5, 557, (long)(3.8 * 1024 * MB) + (long)(t * 0.5 * 22.9 * MB), 588, (long)(5.7 * 1024 * MB)));
@@ -249,15 +249,16 @@ try
     // Case from a real job (2026-10-08): move of 2 files, 24.4 GB, to a USB hard disk. The first 17.5 GB file is copied
     // at ~150 MB/s and then read back for the check; the card showed "214 B/s" with no hint of what was going on.
     const long GB = 1024 * MB;
-    ProgressSnapshot Move(double seconds, long bytesDone, long verified, long verifying, long verifyingDone, bool copying) =>
+    ProgressSnapshot Move(double seconds, long bytesDone, long verified, long verifying, long verifyingDone, bool copying, double working, double checking) =>
         new(JobState.Running, 2, (long)(24.4 * GB), 0, bytesDone, 0, 0, 0, bytesDone, null, TimeSpan.FromSeconds(seconds),
-            VerifyTotalBytes: (long)(24.4 * GB), BytesVerified: verified, VerifyingBytes: verifying, VerifyingDone: verifyingDone, BytesCompared: verified, Copying: copying);
+            VerifyTotalBytes: (long)(24.4 * GB), BytesVerified: verified, VerifyingBytes: verifying, VerifyingDone: verifyingDone, BytesCompared: verified, Copying: copying,
+            WorkingTime: TimeSpan.FromSeconds(working), VerifyingTime: TimeSpan.FromSeconds(checking));
     rate = new TransferRate();
     var check = new TransferRate();
     long firstFile = (long)(17.5 * GB);
     for (var t = 0; t <= 20; t++) // copying the first file
     {
-        var s = Move(t * 0.5, firstFile - (long)((20 - t) * 0.5 * 150 * MB), 0, 0, 0, copying: true);
+        var s = Move(t * 0.5, firstFile - (long)((20 - t) * 0.5 * 150 * MB), 0, 0, 0, copying: true, working: t * 0.5, checking: 0);
         rate.Update(s);
         check.UpdateVerify(s);
     }
@@ -265,7 +266,7 @@ try
     for (var t = 1; t <= 60; t++) // 30 s of reading it back at 90 MB/s, nothing copying
     {
         var done = (long)(t * 0.5 * 90 * MB);
-        checkSnap = Move(10 + t * 0.5, firstFile, done, firstFile, done, copying: false);
+        checkSnap = Move(10 + t * 0.5, firstFile, done, firstFile, done, copying: false, working: 10, checking: t * 0.5);
         rate.Update(checkSnap);
         check.UpdateVerify(checkSnap);
     }
@@ -275,6 +276,24 @@ try
     var expected = (24.4 * GB - firstFile) / (150.0 * MB) + (24.4 * GB - (30 * 90 * MB)) / (90.0 * MB);
     Check(left is { } l && Math.Abs(l.TotalSeconds - expected) < 5, $"remaining time includes the checks still ahead ({left}, expected {TimeSpan.FromSeconds(expected)})");
     Check(checkSnap.Fraction is > 0.4 and < 0.5, $"the bar counts copying and checking ({checkSnap.Fraction:P0})");
+
+    // Same job, 2026-10-08 watcher test: right after each check the copy rate dipped from ~185 to 158 MB/s for ~2 s,
+    // because the sample after the check was partly check time. The check of the first file ends at 40.2 s (the window
+    // samples every 0.7 s, so mid-interval); the source delete takes 0.3 s, then the second file copies at 150 MB/s.
+    var lowest = double.MaxValue;
+    for (var t = 1; t <= 10; t++)
+    {
+        var at = 40 + t * 0.7;
+        var copied = Math.Max(0, at - 40.5);
+        var checkedSoFar = Math.Min(at, 40.2) - 10;
+        var s = Move(at, firstFile + (long)(copied * 150 * MB), (long)(checkedSoFar * 90 * MB), at < 40.2 ? firstFile : 0, 0, copying: at >= 40.5,
+            working: 10 + copied, checking: checkedSoFar);
+        rate.Update(s);
+        check.UpdateVerify(s);
+        lowest = Math.Min(lowest, rate.BytesPerSecond);
+    }
+    Check(Math.Abs(lowest / MB - 150) < 2 && Math.Abs(rate.BytesPerSecond / MB - 150) < 2, $"no dip after a check (lowest {lowest / MB:N1} MB/s)");
+    Check(Math.Abs(check.BytesPerSecond / MB - 90) < 1, $"nor in the check rate after it ends ({check.BytesPerSecond / MB:N1} MB/s)");
 
     // Write access check (what the Explorer handler and the new-job dialog rely on)
     var denied = Path.Combine(root, "no-write");

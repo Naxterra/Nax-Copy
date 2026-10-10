@@ -249,14 +249,14 @@ public sealed unsafe partial class CopyJob
             }
 
             int code;
-            Interlocked.Increment(ref Progress.Copying);
+            Progress.Copying.Enter();
             try
             {
                 code = file.Rename ? MoveOnce(file.Source, target, overwrite) : CopyOnce(file, target, overwrite, state);
             }
             finally
             {
-                Interlocked.Decrement(ref Progress.Copying);
+                Progress.Copying.Exit();
             }
             if (code == 0)
                 break;
@@ -372,6 +372,7 @@ public sealed unsafe partial class CopyJob
         long sourceRead = 0, targetRead = 0, read = 0;
         var gate = new Lock();
         Interlocked.Add(ref Progress.VerifyingReads, expected);
+        Progress.Verifying.Enter();
         try
         {
             return FileVerifier.Matches(file.Source, target, _cancellation, _verifyInParallel, (bytes, isCopy) =>
@@ -405,6 +406,7 @@ public sealed unsafe partial class CopyJob
             long done;
             lock (gate)
                 done = read;
+            Progress.Verifying.Exit();
             Interlocked.Add(ref Progress.VerifyingReads, -expected);
             Interlocked.Add(ref Progress.VerifyingDoneReads, -done);
             Interlocked.Add(ref Progress.VerifiedReads, expected - done);

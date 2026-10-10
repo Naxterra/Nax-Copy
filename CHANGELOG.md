@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.10 (2026-10-10)
+
+- The copy speed no longer dips after each check of a moved file (seen on a USB disk: 185 MB/s dropping to 158 MB/s
+  for about 2 seconds). It is now measured only over the time something is being copied, and the check speed only
+  over the time something is being checked. A 5 GB move to a USB hard disk now shows 173-186 MB/s throughout.
+
 ## 0.1.9 (2026-10-08)
 
 - Moving to another drive checks each copy before deleting the original: it reads source and copy back and compares
