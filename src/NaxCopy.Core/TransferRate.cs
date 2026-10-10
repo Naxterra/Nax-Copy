@@ -55,6 +55,13 @@ public sealed class TransferRate
         }
         if (seconds < 0.2)
             return;
+        if (!_primed && bytes == _lastBytes && files == _lastFiles)
+        {
+            // Nothing has moved yet (a file being opened): starting the smoothing at 0 would make the first ten
+            // seconds read 51, 81, 106 ... MB/s and the remaining time several times too long.
+            Remember(elapsed, bytes, files);
+            return;
+        }
 
         var bytesRate = Math.Max(0, (bytes - _lastBytes) / seconds);
         var filesRate = Math.Max(0, (files - _lastFiles) / seconds);

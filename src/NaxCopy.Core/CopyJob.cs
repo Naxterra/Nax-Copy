@@ -249,14 +249,25 @@ public sealed unsafe partial class CopyJob
             }
 
             int code;
-            Progress.Copying.Enter();
+            // A large file counts as copying from its first chunk to its last (OnLargeFileProgress): opening and
+            // preparing a 2 GB file on a USB disk, and closing it, take a moment with no bytes moving, which made the
+            // copy rate dip at every file and start near 0. Everything else counts for the whole call.
+            var timedByChunks = !file.Rename && file.Size >= _tuning.LargeFileThreshold;
+            if (!timedByChunks)
+                Progress.Copying.Enter();
             try
             {
                 code = file.Rename ? MoveOnce(file.Source, target, overwrite) : CopyOnce(file, target, overwrite, state);
             }
             finally
             {
-                Progress.Copying.Exit();
+                if (!timedByChunks)
+                    Progress.Copying.Exit();
+                else if (state.Working)
+                {
+                    state.Working = false;
+                    Progress.Copying.Exit();
+                }
             }
             if (code == 0)
                 break;
@@ -419,6 +430,7 @@ public sealed unsafe partial class CopyJob
         public readonly CopyJob Job = job;
         public long Reported;
         public bool VerifyCounted;
+        public bool Working; // inside Progress.Copying between the first and the last chunk of a large file
     }
 
     [UnmanagedCallersOnly]
@@ -431,6 +443,17 @@ public sealed unsafe partial class CopyJob
             var delta = (long)message->TotalBytesTransferred - state.Reported;
             state.Reported += delta;
             Interlocked.Add(ref job.Progress.BytesDone, delta);
+            // The first chunk's own time is lost to the rate (it started before this call); one chunk of a large file is small.
+            if (!state.Working && message->TotalBytesTransferred < message->TotalFileSize)
+            {
+                state.Working = true;
+                job.Progress.Copying.Enter();
+            }
+            else if (state.Working && message->TotalBytesTransferred >= message->TotalFileSize)
+            {
+                state.Working = false;
+                job.Progress.Copying.Exit();
+            }
         }
 
         if (!job._running.IsSet)

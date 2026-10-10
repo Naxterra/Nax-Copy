@@ -246,6 +246,14 @@ try
     rate.Update(Snap(65.5, 11_000, 11_000L * 10 * 1024, 20_000, 20_000L * 10 * 1024));
     Check(rate.FilesPerSecond > 1_500, $"a pause doesn't drag the rate down afterwards ({rate.FilesPerSecond:N0} files/s)");
 
+    // 0.1.10 watcher test: the first file took a moment to open, the rate was primed at 0 and climbed 51, 81, 106 ...
+    // MB/s over ten seconds with "noch 3:17" for a 50-second job. Nothing moved yet is not a rate.
+    rate = new TransferRate();
+    rate.Update(Snap(0, 0, 0, 2, 5 * 1024 * MB));
+    rate.Update(Snap(0.5, 0, 0, 2, 5 * 1024 * MB));
+    rate.Update(Snap(1.2, 0, (long)(0.7 * 185 * MB), 2, 5 * 1024 * MB));
+    Check(Math.Abs(rate.BytesPerSecond / MB - 185) < 1, $"the first rate comes from the first bytes, not from 0 ({rate.BytesPerSecond / MB:N0} MB/s)");
+
     // Case from a real job (2026-10-08): move of 2 files, 24.4 GB, to a USB hard disk. The first 17.5 GB file is copied
     // at ~150 MB/s and then read back for the check; the card showed "214 B/s" with no hint of what was going on.
     const long GB = 1024 * MB;

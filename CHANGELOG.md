@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.11 (2026-10-10)
+
+- Fixed two side effects of 0.1.10's speed measurement: the speed started near 0 and climbed for about 10 seconds
+  (with a remaining time several times too long, "noch 3:17" for a 50-second move), and it still dipped when the
+  next large file started. A large file now counts as being copied from its first to its last chunk (opening and
+  closing it on a USB disk takes a moment with no bytes moving), and the first speed is taken once something has moved.
+  A 5 GB move to a USB hard disk shows 200 MB/s from the first second and 183-193 MB/s throughout.
+
 ## 0.1.10 (2026-10-10)
 
 - The copy speed no longer dips after each check of a moved file (seen on a USB disk: 185 MB/s dropping to 158 MB/s
