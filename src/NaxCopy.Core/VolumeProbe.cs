@@ -92,7 +92,9 @@ public sealed record CopyTuning(int SmallFileWorkers, int LargeFileWorkers, long
     {
         // Measured 2026-09-27, 20,000 files of 1-32 KB: NVMe -> RAID0 SSD 780 files/s at 1 worker, 2,600 at 16 (robocopy /MT:16 2,726);
         // NVMe -> USB HDD 331 at 1, 656 at 8, 736 at 16. Small-file writes gain from parallelism even on a spinning disk
-        // (write-back cache). Reads from an HDD are not measured yet; large files stay sequential there so heads don't thrash.
+        // (write-back cache). Reads from an HDD, measured 2026-10-17 with a cold cache (standby list purged before each
+        // run), 20,000 files of 1-32 KB, USB HDD -> NVMe: 1 worker 579-634 files/s, 2: 915-1,103, 4: 1,463-1,585,
+        // 8: 1,710-1,822, 16: 1,566-1,804. Eight is the best for reading too. Large files stay sequential so heads don't thrash.
         if (source.Kind == MediaKind.Hdd || destination.Kind == MediaKind.Hdd)
             return new CopyTuning(8, 1, DefaultLargeFileThreshold, LargeFilesAfterSmall: true);
         return new CopyTuning(16, 2, DefaultLargeFileThreshold, LargeFilesAfterSmall: false);

@@ -13,13 +13,13 @@ public static class ElevatedJob
 {
     public const string Switch = "--elevated";
 
-    private sealed record Payload(CopyMode Mode, string Destination, List<string> Sources);
+    private sealed record Payload(CopyMode Mode, string Destination, List<string> Sources, List<string>? RemoveIfEmpty = null);
 
     /// <summary>Writes the job file and returns the arguments for the elevated process.</summary>
-    public static IReadOnlyList<string> Prepare(HandoffRequest request, string jobDirectory)
+    public static IReadOnlyList<string> Prepare(CopyRequest request, string jobDirectory)
     {
         Directory.CreateDirectory(jobDirectory);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(request.Mode, request.Destination, [.. request.Sources]));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(request.Mode, request.Destination, [.. request.Sources], [.. request.RemoveIfEmpty]));
         var file = Path.Combine(jobDirectory, $"{Guid.NewGuid():N}.json");
         File.WriteAllBytes(file, bytes);
         return [Switch, "--job", file, "--sha256", Convert.ToHexString(SHA256.HashData(bytes))];
@@ -29,7 +29,7 @@ public static class ElevatedJob
     /// Reads the job named in <paramref name="arguments"/> and deletes the file. Null when the switch is missing, the
     /// file is gone, or its content doesn't match the hash it was started with.
     /// </summary>
-    public static HandoffRequest? Load(IReadOnlyList<string> arguments)
+    public static CopyRequest? Load(IReadOnlyList<string> arguments)
     {
         var list = arguments.ToList();
         var jobIndex = list.IndexOf("--job");
@@ -68,9 +68,11 @@ public static class ElevatedJob
             var destinationValid = payload?.Mode == CopyMode.Delete
                 ? payload.Destination.Length == 0 || Path.IsPathFullyQualified(payload.Destination)
                 : payload is not null && Path.IsPathFullyQualified(payload.Destination);
+            var removeIfEmpty = payload?.RemoveIfEmpty ?? [];
             return payload is null || payload.Sources.Count == 0 || !destinationValid || !payload.Sources.All(Path.IsPathFullyQualified)
+                    || !removeIfEmpty.All(Path.IsPathFullyQualified) || (removeIfEmpty.Count > 0 && payload.Mode != CopyMode.Delete)
                 ? null
-                : new HandoffRequest(payload.Mode, payload.Destination, payload.Sources);
+                : new CopyRequest(payload.Sources, payload.Destination, payload.Mode) { RemoveIfEmpty = removeIfEmpty };
         }
         catch (JsonException)
         {

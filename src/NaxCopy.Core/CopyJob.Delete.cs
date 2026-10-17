@@ -57,17 +57,30 @@ public sealed unsafe partial class CopyJob
             Progress.Copying.Exit();
         }
 
-        if (!cancellationToken.IsCancellationRequested && request.Destination.Length > 0)
+        if (cancellationToken.IsCancellationRequested)
+            return;
+        if (request.Destination.Length > 0)
             RemoveFolderLeftByExplorer(request.Destination, cancellationToken);
 
+        // A retry's parent folders: removed only if nothing is left in them. Something still there failed again and
+        // is listed already, or isn't part of this delete.
+        foreach (var folder in request.RemoveIfEmpty.OrderByDescending(Depth))
+        {
+            if (!Directory.Exists(folder) || Directory.EnumerateFileSystemEntries(folder).Any())
+                continue;
+            var code = DeleteOnce(new DeleteEntry(Path.GetFullPath(folder), 0, FileAttributes.Directory));
+            if (code is not (0 or Win32.ErrorFileNotFound or Win32.ErrorPathNotFound))
+                AddFailure(new ItemFailure(folder, "", new Win32Exception(code).Message, code));
+        }
+
         // Recycle Bin items: once the content ($R…) is gone, its record ($I…) goes too, or it stays as an orphan.
-        foreach (var source in request.Sources)
+        foreach (var source in request.Sources.Concat(request.RemoveIfEmpty))
         {
             if (RecycleBinRecord(source) is { } record && !Path.Exists(source) && File.Exists(record))
             {
                 var code = DeleteOnce(new DeleteEntry(record, 0, FileAttributes.Normal));
                 if (code is not (0 or Win32.ErrorFileNotFound))
-                    _notes.Add($"Could not remove the Recycle Bin record {record}: {new Win32Exception(code).Message}");
+                    AddFailure(new ItemFailure(record, "", $"Could not remove the Recycle Bin record: {new Win32Exception(code).Message}", code));
             }
         }
     }
@@ -134,18 +147,37 @@ public sealed unsafe partial class CopyJob
         }
         folders.Add(root);
 
-        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = true };
-        var entries = new FileSystemEnumerable<DeleteEntry>(full,
-            static (ref FileSystemEntry e) => new DeleteEntry(e.ToFullPath(), e.IsDirectory ? 0 : e.Length, e.Attributes), options)
-        {
-            ShouldRecursePredicate = static (ref FileSystemEntry e) => (e.Attributes & FileAttributes.ReparsePoint) == 0,
-        };
+        // One folder at a time, so a folder that can't be read is reported as itself ("access denied") instead of
+        // being skipped silently and showing up later as its parent's "directory not empty".
+        var options = new EnumerationOptions { RecurseSubdirectories = false, AttributesToSkip = 0, IgnoreInaccessible = false };
+        var pending = new Stack<string>();
+        pending.Push(full);
         var count = 0;
-        foreach (var entry in entries)
+        while (pending.Count > 0)
         {
-            if ((++count & 4095) == 0)
-                cancellationToken.ThrowIfCancellationRequested();
-            (entry.IsContainer ? folders : files).Add(entry);
+            var folder = pending.Pop();
+            try
+            {
+                foreach (var entry in new FileSystemEnumerable<DeleteEntry>(folder,
+                             static (ref FileSystemEntry e) => new DeleteEntry(e.ToFullPath(), e.IsDirectory ? 0 : e.Length, e.Attributes), options))
+                {
+                    if ((++count & 4095) == 0)
+                        cancellationToken.ThrowIfCancellationRequested();
+                    if (entry.IsContainer)
+                    {
+                        folders.Add(entry);
+                        pending.Push(entry.Path); // junctions and links are deleted themselves, never followed
+                    }
+                    else
+                    {
+                        files.Add(entry);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AddFailure(new ItemFailure(folder, "", ex.Message, ex is UnauthorizedAccessException ? Win32.ErrorAccessDenied : ex.HResult & 0xFFFF));
+            }
         }
     }
 
@@ -219,12 +251,15 @@ public sealed unsafe partial class CopyJob
             Interlocked.Add(ref Progress.BytesCopied, entry.Size);
             return;
         }
-        // A folder that kept a file which couldn't be deleted: that file is the error already listed.
-        if (code == Win32.ErrorDirNotEmpty && !_failures.IsEmpty)
+        // A folder that kept an item which couldn't be deleted (or couldn't be read itself): that is the error already listed.
+        if (code == Win32.ErrorDirNotEmpty && _failures.Any(f => IsInsideFolder(f.Source, entry.Path) || string.Equals(f.Source, entry.Path, StringComparison.OrdinalIgnoreCase)))
             return;
         _failures.Enqueue(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code));
         Interlocked.Increment(ref Progress.FilesFailed);
     }
+
+    private static bool IsInsideFolder(string path, string folder) =>
+        path.Length > folder.Length + 1 && path[folder.Length] == '\\' && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>0 or a Win32 error code.</summary>
     private static int DeleteOnce(DeleteEntry entry)
@@ -258,10 +293,18 @@ public sealed unsafe partial class CopyJob
     /// A folder too big for the Recycle Bin: Explorer deletes its loose files itself and hands over the subfolders, so
     /// the folder is left behind, empty once both are done. Only an empty folder is removed.
     /// </summary>
+    /// <remarks>
+    /// Explorer may still be deleting the folder's own files, for minutes with many of them. Nax-Copy waits as long as
+    /// the folder keeps changing; once nothing has changed for <see cref="CopyOptions.ExplorerIdleTimeout"/> while it
+    /// still has content (Explorer was cancelled, or a file is in use), the folder is reported as left over, so the job
+    /// doesn't look complete. Retrying it deletes the folder with what is left in it.
+    /// </remarks>
     private void RemoveFolderLeftByExplorer(string folder, CancellationToken cancellationToken)
     {
         var entry = new DeleteEntry(Path.GetFullPath(folder), 0, FileAttributes.Directory);
-        for (var attempt = 0; attempt < 20 && !cancellationToken.IsCancellationRequested; attempt++)
+        var lastCount = -1;
+        var lastChange = System.Diagnostics.Stopwatch.StartNew();
+        while (!cancellationToken.IsCancellationRequested)
         {
             if (!Directory.Exists(entry.Path))
                 return;
@@ -270,12 +313,30 @@ public sealed unsafe partial class CopyJob
                 return;
             if (code != Win32.ErrorDirNotEmpty)
             {
-                _notes.Add($"Could not remove {entry.Path}: {new Win32Exception(code).Message}");
+                AddFailure(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code));
                 return;
             }
-            Thread.Sleep(500); // Explorer may still be deleting the folder's own files
+            int left;
+            try
+            {
+                // Explorer deletes the folder's own files (Nax-Copy's subfolders are done by now): counting them shows its progress.
+                left = Directory.EnumerateFileSystemEntries(entry.Path, "*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true }).Count();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                left = lastCount;
+            }
+            if (left != lastCount)
+            {
+                lastCount = left;
+                lastChange.Restart();
+            }
+            else if (lastChange.Elapsed >= Options.ExplorerIdleTimeout)
+            {
+                AddFailure(new ItemFailure(entry.Path, "", $"The folder was left in place: it still contains {left:N0} item(s) that Explorer didn't delete.", Win32.ErrorDirNotEmpty));
+                return;
+            }
+            Thread.Sleep(500);
         }
-        if (Directory.Exists(entry.Path))
-            _notes.Add($"{entry.Path} was left in place: it still contains something.");
     }
 }

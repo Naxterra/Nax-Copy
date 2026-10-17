@@ -78,7 +78,14 @@ public sealed partial class MainWindow : Window
     {
         UpdateSummary();
         FitToContent();
+        _loaded.TrySetResult();
     }
+
+    /// <summary>
+    /// Completes on the first layout. A dialog needs the window's XamlRoot, which a window started a moment ago for a
+    /// hand-off doesn't have yet ("Delete with Nax-Copy" asks right away; without waiting the dialog failed).
+    /// </summary>
+    private readonly TaskCompletionSource _loaded = new();
 
     private const double WindowWidth = 640;
     private const double MinimumHeight = 200;
@@ -128,6 +135,7 @@ public sealed partial class MainWindow : Window
     /// <summary>A ContentDialog can't be taller than its window; grow for the dialog, shrink back afterwards.</summary>
     public async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
+        await _loaded.Task;
         _dialogs++;
         if (AppWindow.ClientSize.Height < Pixels(DialogHeight))
             SetClientHeight(DialogHeight);
@@ -159,7 +167,29 @@ public sealed partial class MainWindow : Window
         if (!_timer.IsRunning && _jobs.Any(static r => !r.IsFinished))
             _timer.Start();
         if (job.IsFinished)
+        {
+            if (_recorded.Add(job.Id))
+            {
+                var entry = JobHistory.FromJob(job);
+                _ = Task.Run(() => JobHistory.Append(entry));
+            }
             _ = AutoCloseWhenDoneAsync();
+        }
+    }
+
+    private readonly HashSet<int> _recorded = [];
+
+    private async void History_Click(object sender, RoutedEventArgs e)
+    {
+        await App.DialogGate.WaitAsync();
+        try
+        {
+            await HistoryDialog.ShowAsync(this);
+        }
+        finally
+        {
+            App.DialogGate.Release();
+        }
     }
 
     private void RefreshRunning()
@@ -206,12 +236,16 @@ public sealed partial class MainWindow : Window
             Close();
     }
 
+    /// <summary>Called when the last accepted hand-off reached the queue: the auto-close check skipped while it was in flight.</summary>
+    public void RecheckAutoClose() => _ = AutoCloseWhenDoneAsync();
+
     private bool CleanlyDone() =>
-        !App.Queue.HasActiveJobs && _jobs.Count > 0 && _jobs.All(static r => r.Job.Result is { Failures.Count: 0, State: JobState.Completed or JobState.Cancelled });
+        !App.Queue.HasActiveJobs && !App.HasPendingHandoffs && _jobs.Count > 0
+        && _jobs.All(static r => r.Job.Result is { Failures.Count: 0, State: JobState.Completed or JobState.Cancelled });
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (!App.Queue.HasActiveJobs || _closeConfirmed)
+        if ((!App.Queue.HasActiveJobs && !App.HasPendingHandoffs) || _closeConfirmed)
             return;
 
         args.Cancel = true;
@@ -273,6 +307,14 @@ public sealed partial class MainWindow : Window
             App.Queue.Remove(job);
             _jobs.Remove(row);
             App.Enqueue(new HandoffRequest(job.Request.Mode, job.Request.Destination, job.Request.Sources));
+            return;
+        }
+        if (job.Request.Mode == CopyMode.Delete)
+        {
+            // Exactly the failed items; through the access check, so items that failed with "access denied" go to an
+            // elevated Nax-Copy (UAC) instead of failing again.
+            if (JobQueue.DeleteRetryRequest(job) is { } retry)
+                App.Enqueue(retry, isRetry: true);
             return;
         }
         _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions()));

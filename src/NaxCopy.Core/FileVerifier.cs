@@ -41,17 +41,32 @@ public static unsafe class FileVerifier
 
     public static UInt128 Hash(string path, bool unbuffered, CancellationToken cancellationToken = default, Action<long>? progress = null)
     {
-        var buffer = (byte*)NativeMemory.AlignedAlloc(BufferSize, Alignment);
+        var buffer = RentBuffer();
         try
         {
             using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 FileOptions.SequentialScan | (unbuffered ? NoBuffering : FileOptions.None));
-            return Hash(handle, new Span<byte>(buffer, BufferSize), cancellationToken, progress);
+            return Hash(handle, new Span<byte>((void*)buffer, BufferSize), cancellationToken, progress);
         }
         finally
         {
-            NativeMemory.AlignedFree(buffer);
+            ReturnBuffer(buffer);
         }
+    }
+
+    // Aligned 1 MB buffers, reused: allocating and freeing two per file cost noticeable time with thousands of small
+    // files. At most MaxPooled stay allocated (about one per worker thread).
+    private const int MaxPooled = 32;
+    private static readonly System.Collections.Concurrent.ConcurrentBag<nint> Pool = [];
+
+    private static nint RentBuffer() => Pool.TryTake(out var buffer) ? buffer : (nint)NativeMemory.AlignedAlloc(BufferSize, Alignment);
+
+    private static void ReturnBuffer(nint buffer)
+    {
+        if (Pool.Count < MaxPooled)
+            Pool.Add(buffer);
+        else
+            NativeMemory.AlignedFree((void*)buffer);
     }
 
     private static UInt128 Hash(SafeFileHandle handle, Span<byte> buffer, CancellationToken cancellationToken, Action<long>? progress)

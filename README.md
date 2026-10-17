@@ -1,20 +1,21 @@
 # Nax-Copy
 
 A replacement for Explorer's copy/move, built for folders with many small files. It takes over Ctrl+V,
-drag-and-drop and permanent deletes (Shift+Del) in Explorer. Personal project, Windows 11 x64.
+drag-and-drop and permanent deletes of folders (Shift+Del, emptying the Recycle Bin) in Explorer, and adds
+"Mit Nax-Copy löschen" to the context menu for any selection. Personal project, Windows 11 x64.
 
-## Status (0.1.0, 2026-09-28)
+## Status (0.1.12, 2026-10-17)
 
 | Part | State |
 |---|---|
-| `src/NaxCopy.Core` — copy engine, hand-off pipe, job queue, settings | Working, 36 smoke tests |
-| `src/NaxCopy` — WinUI app (`Nax-Copy.exe`) | Working: job cards, pause / cancel / start now, conflict dialog, error list, retry failed, settings, German + English |
-| `src/NaxCopy.Cli` — `nxcopy.exe` | Working: `copy`, `move`, `media`, `serve` |
+| `src/NaxCopy.Core` — copy and delete engines, hand-off pipe, job queue, history, settings | Working, ~115 smoke-test checks |
+| `src/NaxCopy` — WinUI app (`Nax-Copy.exe`) | Working: job cards, pause / cancel / start now, conflict dialog, error list, retry failed, history, settings, German + English |
+| `src/NaxCopy.Cli` — `nxcopy.exe` | Working: `copy`, `move`, `delete`, `media`, `serve` |
 | `shellext/handler` — Explorer handler (`NaxCopyShell.dll`, C++) | Working; verified in explorer.exe for Ctrl+C/V, Ctrl+X/V, left and right drag |
 | `shellext/probe`, `shellext/hookprobe` — logging-only test handlers | Test tools used to prove the drop-menu and copy-hook mechanisms |
 | `installer/NaxCopy` — WiX MSI | One MSI; setup UI in English, German on German Windows (embedded language transform, `tools/Merge-LanguageMsi.ps1`) |
 
-Not built yet: starting a job from inside the app (file pickers), speed limit, job history, HDD read-side tuning.
+Not built (not wanted): starting a job from inside the app (file pickers), speed limit.
 
 ## Why Explorer is slow on small files — measured
 
@@ -32,8 +33,9 @@ Not built yet: starting a job from inside the app (file pickers), speed limit, j
 | nxcopy, 16 workers | 2,601 | 736 |
 | nxcopy, 32 workers | 2,910 | – |
 
-Explorer's own per-file overhead costs ~5×; parallel copies add another ~3×. Reads from an HDD are not measured yet
-(the test data sat in the file cache).
+Explorer's own per-file overhead costs ~5×; parallel copies add another ~3×. Reads from the USB HDD with a cold cache
+(standby list purged before each run, 2026-10-17, F: → C:): 1 worker 579–634 files/s, 4: 1,463–1,585,
+8: 1,710–1,822, 16: 1,566–1,804. Eight is the best for reading as well, and what Nax-Copy uses for hard disks.
 
 End to end through Explorer (installed-style build): first Ctrl+V with Nax-Copy not running → process after 0.25 s,
 window after 1.5 s, 5,001 files (640 MB) C: → D: done after 3.1 s including start-up. Hand-off to a running
@@ -50,9 +52,20 @@ instance: 14 ms.
   the copy read back with `FILE_FLAG_NO_BUFFERING`, so the copy is read from the disk rather than from the cache.
   Both are read at the same time unless they share a hard disk. The card shows the check ("Prüfe Kopie: 6,2 GB von
   17,5 GB") with its own speed, and the bar and remaining time include it.
-- Same-drive moves are renames. Folder timestamps and attributes are set after the files. Junctions and directory
-  symlinks are not followed. Paths longer than 260 characters work.
+- Moves decide per item: an item on the destination's drive is renamed, others are copied, verified and deleted (a
+  move from C: and D: to D: does both). Moves between drives keep creation times, like Windows' own move; copies get
+  new ones, also like Windows. Folder timestamps and attributes are set after the files. Paths longer than 260 work.
+- Links: junctions and directory symlinks inside a folder are not followed. A selected one is followed by a copy (as
+  Explorer does) but refused by a move between drives, which would otherwise copy its target's files and delete them
+  through the link; a move within the drive renames the link itself.
+- Replacing an existing file copies to `<name>.naxcopy-tmp` and renames it over the original at the end, so a copy that
+  stops half way leaves the original intact.
+- A drive that disappears (USB disk unplugged, not ready) holds the job: the card shows "Wartet auf Laufwerk F:", and
+  the file starts over once the drive is back. Cancel ends the job.
 - Queue: jobs that share a physical disk run one after another ("Start now" overrides); others run side by side.
+  Every drive a job touches counts, not only the first item's.
+- History: each finished job is appended to `%LOCALAPPDATA%\NaxCopy\history.jsonl` (newest 1,000 kept); "Verlauf"
+  in the window lists them with counts, time and the first errors.
 
 ## Explorer takeover
 
@@ -92,12 +105,29 @@ rest of the operation continues. Behaviour verified with `shellext/hookprobe` (2
   taken over. Bin items that are files never reach a copy hook and stay with Explorer.
 - Only in explorer.exe and only for operations with a window: other programs that delete through the shell expect the
   folder to be gone when the call returns. Real folders on local drives only; never a drive root.
-- The app collects what arrives within 400 ms into one job per parent folder. Deletes use their own magic `NXC2`:
-  0.1.5 and older read any mode but 1 as a copy, so they must refuse a delete (then Explorer deletes itself).
+- The app collects what arrives within 400 ms of the previous folder into one job per parent folder (a batch waits at
+  most 2 s). Deletes use their own magic `NXC2`: 0.1.5 and older read any mode but 1 as a copy, so they must refuse
+  a delete (then Explorer deletes itself).
+- "Explorer is recursing" is decided from folders the hook left to Explorer earlier in the same progress window. Each
+  remembered folder carries its file ID (0.1.12): a folder recycled and created again at the same path is a different
+  folder, so recycling something inside it is never mistaken for a permanent delete.
+- Accepted hand-offs count as in flight until they are in the queue; the window doesn't close by itself and the process
+  doesn't exit meanwhile (a delete Explorer already skipped would otherwise be lost).
 
-Engine (`CopyJob.Delete.cs`): one enumeration pass (junctions and links are removed, never followed), files on 16
-workers taking 32 consecutive items at a time (one folder's lock per worker, not all on one), folders deepest level
+**"Mit Nax-Copy löschen"** (0.1.12): a context-menu verb for files and folders
+(`AllFilesystemObjects\shell\NaxCopy.Delete`, `DelegateExecute` = `IExecuteCommand` in the same DLL, `MultiSelectModel`
+Player). It hands the whole selection over (mode 3); Nax-Copy asks ("N Elemente endgültig löschen?", Cancel is the
+default) and deletes permanently. If Nax-Copy can't be reached nothing is deleted. On Windows 11 it is in the classic
+menu ("Weitere Optionen anzeigen"); the new menu only lists packaged extensions. This is the way to delete *files*
+with Nax-Copy: the copy hook never sees them.
+
+Engine (`CopyJob.Delete.cs`): one enumeration pass, folder by folder so an unreadable folder is reported as itself
+("access denied") instead of as its parent's "not empty" (junctions and links are removed, never followed), files on
+16 workers taking 32 consecutive items at a time (one folder's lock per worker, not all on one), folders deepest level
 first, each item one open + POSIX delete ignoring read-only (`FileDispositionInfoEx`), classic DeleteFile on FAT.
+A folder Explorer leaves behind (too big for the Recycle Bin) is waited for as long as Explorer keeps deleting in it;
+if it still has content after 15 s without change it is an error, not a note. "Retry" deletes exactly the items that
+failed (through UAC if they failed with "access denied"), then their folders if empty, never what was added since.
 
 **Virus scanner:** Bitdefender checks every file an unsigned program opens for deletion, ~2.5 ms each, one at a time
 for the whole PC — unless the program's own process tree created the file. Measured on D: with files created by an

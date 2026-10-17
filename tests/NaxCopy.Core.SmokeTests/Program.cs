@@ -352,7 +352,7 @@ try
 
     // Elevated job hand-over: the approved job only, tamper-evident
     var jobDirectory = Path.Combine(root, "jobs");
-    var elevatedRequest = new HandoffRequest(CopyMode.Move, @"C:\Program Files\Ziel", [@"C:\Quelle\a.txt", @"C:\Quelle\Ordner"]);
+    var elevatedRequest = new CopyRequest([@"C:\Quelle\a.txt", @"C:\Quelle\Ordner"], @"C:\Program Files\Ziel", CopyMode.Move);
     var elevatedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory);
     var loaded = ElevatedJob.Load(elevatedArgs);
     Check(loaded is not null && loaded.Mode == CopyMode.Move && loaded.Destination == elevatedRequest.Destination && loaded.Sources.SequenceEqual(elevatedRequest.Sources),
@@ -376,8 +376,12 @@ try
     var mislabelled = false;
     try { HandoffProtocol.Parse(deleteBytes.AsSpan(4)); } catch (InvalidDataException) { mislabelled = true; }
     Check(mislabelled, "hand-off: mode 2 under the old NXC1 magic is refused");
-    var deleteArgs = ElevatedJob.Prepare(deleteSent, jobDirectory);
-    Check(ElevatedJob.Load(deleteArgs) is { Mode: CopyMode.Delete, Destination: "" }, "elevated job: a delete without destination loads");
+    var deleteArgs = ElevatedJob.Prepare(new CopyRequest(deleteSent.Sources, "", CopyMode.Delete) { RemoveIfEmpty = [@"D:\Data"] }, jobDirectory);
+    Check(ElevatedJob.Load(deleteArgs) is { Mode: CopyMode.Delete, Destination: "", RemoveIfEmpty: [@"D:\Data"] }, "elevated job: a delete without destination loads, with the folders to remove if empty");
+    var confirmSent = new HandoffRequest(CopyMode.Delete, "", [@"D:\Data\a.txt", @"D:\Data\Ordner"]) { Confirm = true };
+    parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(confirmSent).AsSpan(4));
+    Check(parsed is { Mode: CopyMode.Delete, Confirm: true } && parsed.Sources.SequenceEqual(confirmSent.Sources) && !HandoffProtocol.Parse(HandoffProtocol.Serialize(deleteSent).AsSpan(4)).Confirm,
+        "hand-off: \"delete with Nax-Copy\" (mode 3, asks first) round-trips; the copy hook's delete (mode 2) doesn't ask");
     HandoffRequest? received = null;
     await using (var server = HandoffServer.TryStart(r => { received = r; return true; }))
     {
@@ -451,11 +455,105 @@ try
     File.WriteAllText(Path.Combine(notEmpty, "keep.txt"), "still here");
     using (File.Open(Path.Combine(notEmpty, "keep.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
     {
-        var stillThere = new CopyJob(new CopyRequest([Path.Combine(notEmpty, "a")], notEmpty, CopyMode.Delete));
+        var stillThere = new CopyJob(new CopyRequest([Path.Combine(notEmpty, "a")], notEmpty, CopyMode.Delete), new CopyOptions { ExplorerIdleTimeout = TimeSpan.FromSeconds(1) });
         var cleanupRun = stillThere.RunAsync();
         result = await cleanupRun;
     }
-    Check(File.Exists(Path.Combine(notEmpty, "keep.txt")) && result.Notes.Count == 1, $"delete: a folder that still has files is left in place ({result.Notes.FirstOrDefault()})");
+    // Review 2026-10-17: this was only a note, so the card said "Fertig" and the window could close by itself.
+    Check(File.Exists(Path.Combine(notEmpty, "keep.txt")) && result.Failures.Count == 1 && result.Failures[0].Source == notEmpty,
+        $"delete: a folder Explorer left with files in it is an error, not a note ({result.Failures.FirstOrDefault()?.Message})");
+
+    // Replacing a file goes through a temporary name: a copy that stops half way leaves the original as it was
+    var replaceDir = Path.Combine(root, "replace");
+    Directory.CreateDirectory(replaceDir);
+    File.WriteAllText(Path.Combine(replaceDir, "large.bin"), "the original, still intact");
+    using (var stopReplace = new CancellationTokenSource())
+    {
+        var replaceJob = new CopyJob(new CopyRequest([Path.Combine(bigVerify, "large.bin")], replaceDir, CopyMode.Copy),
+            new CopyOptions { Conflict = ConflictPolicy.Overwrite, Tuning = smallLargeThreshold });
+        var replaceRun = replaceJob.RunAsync(stopReplace.Token);
+        for (var i = 0; i < 2000 && replaceJob.Progress.Snapshot().BytesDone == 0 && !replaceRun.IsCompleted; i++)
+            await Task.Delay(1);
+        stopReplace.Cancel();
+        result = await replaceRun;
+    }
+    Check(File.ReadAllText(Path.Combine(replaceDir, "large.bin")) == "the original, still intact" && !File.Exists(Path.Combine(replaceDir, "large.bin.naxcopy-tmp")),
+        $"replace cancelled half way: the original is untouched, no temporary file left ({result.State})");
+    result = await Run(new CopyRequest([Path.Combine(bigVerify, "large.bin")], replaceDir, CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Overwrite });
+    Check(result.FilesCopied == 1 && new FileInfo(Path.Combine(replaceDir, "large.bin")).Length == 384L * 1024 * 1024 && !File.Exists(Path.Combine(replaceDir, "large.bin.naxcopy-tmp")),
+        "replace that finishes: the new file is in place");
+
+    // History: what finished jobs leave behind, newest first
+    JobHistory.FilePath = Path.Combine(root, "history.jsonl");
+    var historyQueue = new JobQueue { QueuePerDisk = false };
+    var historyJob = historyQueue.Enqueue(new CopyRequest([Path.Combine(src, "big.bin")], Path.Combine(root, "history-dst"), CopyMode.Copy), new CopyOptions());
+    await historyJob.Completion!;
+    for (var i = 0; i < 50 && !historyJob.IsFinished; i++)
+        await Task.Delay(20);
+    JobHistory.Append(JobHistory.FromJob(historyJob));
+    JobHistory.Append(JobHistory.FromJob(lockedJob));
+    var history = JobHistory.Load();
+    Check(history.Count == 2 && history[0].Mode == CopyMode.Delete && history[0].Failed == 1 && history[0].Failures.Count == 1 && history[1] is { Mode: CopyMode.Copy, Files: 1, Bytes: > 3_000_000 },
+        $"history: entries come back newest first with counts and errors ({history.Count})");
+    JobHistory.Clear();
+    Check(JobHistory.Load().Count == 0, "history: cleared");
+
+    // Review 2026-10-17: retry deleted a file that was created after the first attempt. Now: only what failed.
+    var retryScope = Path.Combine(root, "delete-retry-scope");
+    Directory.CreateDirectory(Path.Combine(retryScope, "inner"));
+    File.WriteAllText(Path.Combine(retryScope, "inner", "busy.txt"), "in use");
+    File.WriteAllText(Path.Combine(retryScope, "inner", "other.txt"), "deleted the first time");
+    QueuedJob scopeJob;
+    using (File.Open(Path.Combine(retryScope, "inner", "busy.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        scopeJob = queueForDelete.Enqueue(new CopyRequest([retryScope], "", CopyMode.Delete), new CopyOptions { RetryDelay = TimeSpan.FromMilliseconds(50) });
+        await scopeJob.Completion!;
+        for (var i = 0; i < 50 && !scopeJob.IsFinished; i++)
+            await Task.Delay(50);
+    }
+    File.WriteAllText(Path.Combine(retryScope, "inner", "new.txt"), "created after the first attempt");
+    var scopeRequest = JobQueue.DeleteRetryRequest(scopeJob);
+    Check(scopeRequest is { Sources.Count: 1 } && scopeRequest.Sources[0].EndsWith("busy.txt") && scopeRequest.RemoveIfEmpty.SequenceEqual([Path.Combine(retryScope, "inner"), retryScope]),
+        $"delete retry: only the failed item, then its folders if empty ({string.Join(", ", scopeRequest?.Sources ?? [])})");
+    var scopeRetry = queueForDelete.EnqueueRetry(scopeJob, new CopyOptions());
+    await scopeRetry!.Completion!;
+    for (var i = 0; i < 50 && !scopeRetry.IsFinished; i++)
+        await Task.Delay(50);
+    Check(!File.Exists(Path.Combine(retryScope, "inner", "busy.txt")) && File.Exists(Path.Combine(retryScope, "inner", "new.txt")) && scopeRetry.Result is { Failures.Count: 0 },
+        "delete retry: the failed file goes, a file created since stays (and so do its folders)");
+    File.Delete(Path.Combine(retryScope, "inner", "new.txt"));
+
+    // Review 2026-10-17: a folder that can't be read was skipped silently and showed up as its parent's "not empty"
+    var unreadableTree = Path.Combine(root, "delete-unreadable");
+    var unreadable = Path.Combine(unreadableTree, "locked-folder");
+    Directory.CreateDirectory(unreadable);
+    File.WriteAllText(Path.Combine(unreadable, "hidden-inside.txt"), "x");
+    File.WriteAllText(Path.Combine(unreadableTree, "plain.txt"), "x");
+    var denyList = new DirectoryInfo(unreadable).GetAccessControl();
+    denyList.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(me, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny));
+    new DirectoryInfo(unreadable).SetAccessControl(denyList);
+    result = await new CopyJob(new CopyRequest([unreadableTree], "", CopyMode.Delete)).RunAsync();
+    var allowAgain = new DirectoryInfo(unreadable).GetAccessControl(); allowAgain.PurgeAccessRules(me); new DirectoryInfo(unreadable).SetAccessControl(allowAgain);
+    Check(result.Failures.Count == 1 && result.Failures[0].Source == unreadable && result.Failures[0].ErrorCode == 5 && !File.Exists(Path.Combine(unreadableTree, "plain.txt")),
+        $"delete: an unreadable folder is reported as itself, access denied ({result.Failures.FirstOrDefault()?.Source}: {result.Failures.FirstOrDefault()?.Message})");
+
+    // Retry of a copy whose folder couldn't be read while planning: the folder is read again
+    var unreadableCopy = Path.Combine(root, "copy-unreadable");
+    Directory.CreateDirectory(Path.Combine(unreadableCopy, "closed"));
+    File.WriteAllText(Path.Combine(unreadableCopy, "closed", "inside.txt"), "x");
+    var denyCopy = new DirectoryInfo(Path.Combine(unreadableCopy, "closed")).GetAccessControl();
+    denyCopy.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(me, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny));
+    new DirectoryInfo(Path.Combine(unreadableCopy, "closed")).SetAccessControl(denyCopy);
+    var copyQueue = new JobQueue { QueuePerDisk = false };
+    var firstCopy = copyQueue.Enqueue(new CopyRequest([unreadableCopy], Path.Combine(root, "copy-unreadable-dst"), CopyMode.Copy), new CopyOptions());
+    await firstCopy.Completion!;
+    for (var i = 0; i < 50 && !firstCopy.IsFinished; i++)
+        await Task.Delay(50);
+    var openAgain = new DirectoryInfo(Path.Combine(unreadableCopy, "closed")).GetAccessControl(); openAgain.PurgeAccessRules(me); new DirectoryInfo(Path.Combine(unreadableCopy, "closed")).SetAccessControl(openAgain);
+    var copyRetry = copyQueue.EnqueueRetry(firstCopy, new CopyOptions());
+    await copyRetry!.Completion!;
+    Check(firstCopy.Result is { Failures.Count: 1 } && File.Exists(Path.Combine(root, "copy-unreadable-dst", "copy-unreadable", "closed", "inside.txt")),
+        "copy retry: a folder that couldn't be read is read again and copied");
 
     // Recycle Bin item: content ($R…) and then its record ($I…); other items' records stay
     var fakeBin = Path.Combine(root, "$RECYCLE.BIN", "S-1-5-21-test");
@@ -472,6 +570,81 @@ try
     // Cross-volume move: copy, verify, delete source
     if (otherRoot is not null)
     {
+        // Review 2026-10-17: a selected junction moved to another drive copied its target's files and deleted them
+        // through the link, leaving the target empty. Now refused; a rename on the same drive still moves the link.
+        var linkTarget = Path.Combine(otherRoot, "link-target");
+        Directory.CreateDirectory(linkTarget);
+        File.WriteAllText(Path.Combine(linkTarget, "precious.txt"), "must stay");
+        var junction = Path.Combine(otherRoot, "a-junction");
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junction}\" \"{linkTarget}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+        result = await Run(new CopyRequest([junction], Path.Combine(root, "junction-dst"), CopyMode.Move));
+        Check(result.Failures.Count == 1 && File.Exists(Path.Combine(linkTarget, "precious.txt")) && Directory.Exists(junction) && !File.Exists(Path.Combine(root, "junction-dst", "a-junction", "precious.txt")),
+            $"move of a junction to another drive is refused, its target untouched ({result.Failures.FirstOrDefault()?.Message})");
+        result = await Run(new CopyRequest([junction], Path.Combine(otherRoot, "junction-moved"), CopyMode.Move));
+        Check(result.Failures.Count == 0 && new DirectoryInfo(Path.Combine(otherRoot, "junction-moved", "a-junction")).LinkTarget is not null && File.Exists(Path.Combine(linkTarget, "precious.txt")),
+            "move of a junction within its drive moves the link itself");
+
+        // Review 2026-10-17: rename-or-copy came from the first item; a C: item in a move to D: failed with error 17
+        var mixedC = Path.Combine(root, "mixed-c.txt");
+        var mixedD = Path.Combine(otherRoot, "mixed-d.txt");
+        File.WriteAllText(mixedC, "from C");
+        File.WriteAllText(mixedD, "from D");
+        var mixedDst = Path.Combine(otherRoot, "mixed-dst");
+        var mixedQueue = new JobQueue { QueuePerDisk = false };
+        var mixedJob = mixedQueue.Enqueue(new CopyRequest([mixedD, mixedC], mixedDst, CopyMode.Move), new CopyOptions());
+        result = await mixedJob.Completion!;
+        Check(result.Failures.Count == 0 && File.Exists(Path.Combine(mixedDst, "mixed-c.txt")) && File.Exists(Path.Combine(mixedDst, "mixed-d.txt")) && !File.Exists(mixedC) && !File.Exists(mixedD)
+              && result.FilesVerified == 1, $"move from two drives: the D: item renamed, the C: item copied and verified ({result.Failures.FirstOrDefault()?.Message})");
+        Check(mixedJob.Volumes.Count == 2, $"the queue knows both drives of the job ({mixedJob.Volumes.Count})");
+
+        // A move between drives keeps creation times, like Windows' own move; a copy gets new ones (also like Windows)
+        var created = Path.Combine(root, "created");
+        Directory.CreateDirectory(Path.Combine(created, "sub"));
+        File.WriteAllText(Path.Combine(created, "sub", "f.txt"), "x");
+        var oldTime = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetCreationTimeUtc(Path.Combine(created, "sub", "f.txt"), oldTime);
+        Directory.SetCreationTimeUtc(Path.Combine(created, "sub"), oldTime);
+        result = await Run(new CopyRequest([created], Path.Combine(otherRoot, "created-copy"), CopyMode.Copy));
+        Check(File.GetCreationTimeUtc(Path.Combine(otherRoot, "created-copy", "created", "sub", "f.txt")) > oldTime.AddYears(5), "copy between drives: new creation time");
+        result = await Run(new CopyRequest([created], Path.Combine(otherRoot, "created-move"), CopyMode.Move));
+        Check(File.GetCreationTimeUtc(Path.Combine(otherRoot, "created-move", "created", "sub", "f.txt")) == oldTime
+              && Directory.GetCreationTimeUtc(Path.Combine(otherRoot, "created-move", "created", "sub")) == oldTime, "move between drives: file and folder keep their creation time");
+
+        // A drive that disappears mid-copy (a SUBST letter removed and added again): the job waits, then finishes
+        var letter = Enumerable.Range('M', 14).Select(static c => $"{(char)c}:").First(static d => !Directory.Exists(d + "\\"));
+        var substTarget = Path.Combine(otherRoot, "subst-target");
+        Directory.CreateDirectory(substTarget);
+        void Subst(string arguments) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("subst.exe", arguments) { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+        Subst($"{letter} \"{substTarget}\"");
+        var manyFiles = Path.Combine(root, "many");
+        Directory.CreateDirectory(manyFiles);
+        for (var i = 0; i < 4000; i++)
+            File.WriteAllText(Path.Combine(manyFiles, $"f{i}.txt"), new string('x', 2000));
+        try
+        {
+            var lostJob = new CopyJob(new CopyRequest([manyFiles], letter + "\\dst", CopyMode.Copy), new CopyOptions { Tuning = new CopyTuning(2, 1, CopyTuning.DefaultLargeFileThreshold, false) });
+            var lostRun = lostJob.RunAsync();
+            for (var i = 0; i < 5000 && lostJob.Progress.Snapshot().FilesDone < 200; i++)
+                await Task.Delay(1);
+            Subst($"{letter} /D");
+            string? waitedFor = null;
+            for (var i = 0; i < 100 && waitedFor is null; i++)
+            {
+                await Task.Delay(50);
+                waitedFor = lostJob.Progress.Snapshot().WaitingFor;
+            }
+            await Task.Delay(1500);
+            var stillWaiting = !lostRun.IsCompleted;
+            Subst($"{letter} \"{substTarget}\"");
+            result = await lostRun;
+            Check(waitedFor == letter + "\\" && stillWaiting && result.Failures.Count == 0 && result.FilesCopied == 4000 && Directory.GetFiles(Path.Combine(substTarget, "dst", "many")).Length == 4000,
+                $"lost drive: the job waits for {waitedFor} and finishes once it is back ({result.FilesCopied} copied, {result.Failures.Count} failed {result.Failures.FirstOrDefault()?.Message})");
+        }
+        finally
+        {
+            Subst($"{letter} /D");
+        }
+
         var crossSrc = Path.Combine(root, "cross-src");
         CopyDirectory(src, crossSrc);
         var crossCount = Directory.EnumerateFiles(crossSrc, "*", SearchOption.AllDirectories).Count();

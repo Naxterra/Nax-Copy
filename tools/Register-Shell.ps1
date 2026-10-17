@@ -8,13 +8,17 @@ $ErrorActionPreference = 'Stop'
 
 $clsid = '{71612210-29A3-46FA-A753-437108CA15B9}'
 $hookClsid = '{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}' # copy hook for permanent deletes, same DLL
+$commandClsid = '{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}' # "Delete with Nax-Copy" context-menu verb, same DLL
 $classes = 'HKCU:\Software\Classes'
+$verb = "$classes\AllFilesystemObjects\shell\NaxCopy.Delete"
 $types = 'Directory', 'Drive', 'Folder'
 
 foreach ($type in $types) { Remove-Item "$classes\$type\shellex\DragDropHandlers\NaxCopy" -ErrorAction SilentlyContinue }
 Remove-Item "$classes\CLSID\$clsid" -Recurse -ErrorAction SilentlyContinue
 Remove-Item "$classes\Directory\shellex\CopyHookHandlers\NaxCopy" -ErrorAction SilentlyContinue
 Remove-Item "$classes\CLSID\$hookClsid" -Recurse -ErrorAction SilentlyContinue
+Remove-Item $verb -Recurse -ErrorAction SilentlyContinue
+Remove-Item "$classes\CLSID\$commandClsid" -Recurse -ErrorAction SilentlyContinue
 Remove-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -ErrorAction SilentlyContinue
 if ($Unregister) { 'Nax-Copy Explorer handler unregistered (HKCU).'; return }
 if (-not $AppPath -or -not (Test-Path $AppPath)) { throw "-AppPath must point to an existing executable." }
@@ -31,6 +35,13 @@ foreach ($type in $types) { New-Item "$classes\$type\shellex\DragDropHandlers\Na
 New-Item "$classes\CLSID\$hookClsid" -Force -Value 'Nax-Copy delete hook' | Out-Null
 (New-Item "$classes\CLSID\$hookClsid\InprocServer32" -Force -Value $dll).SetValue('ThreadingModel', 'Apartment')
 New-Item "$classes\Directory\shellex\CopyHookHandlers\NaxCopy" -Force -Value $hookClsid | Out-Null
+New-Item "$classes\CLSID\$commandClsid" -Force -Value 'Nax-Copy delete command' | Out-Null
+(New-Item "$classes\CLSID\$commandClsid\InprocServer32" -Force -Value $dll).SetValue('ThreadingModel', 'Apartment')
+$verbKey = New-Item $verb -Force
+$verbKey.SetValue('MUIVerb', 'Mit Nax-Copy löschen (dev)')
+$verbKey.SetValue('MultiSelectModel', 'Player')
+$verbKey.SetValue('Icon', "$((Resolve-Path $AppPath).Path),0")
+(New-Item "$verb\command" -Force).SetValue('DelegateExecute', $commandClsid)
 if (-not (Test-Path 'HKCU:\Software\NaxCopy')) { New-Item 'HKCU:\Software\NaxCopy' | Out-Null } # never -Force: it wipes the key
 Set-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -Value (Resolve-Path $AppPath).Path
 "Registered $dll -> $AppPath"

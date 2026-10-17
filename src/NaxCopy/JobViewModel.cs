@@ -115,6 +115,12 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
             StateText = L.Get("StatePlanning");
             Detail = "";
         }
+        else if (p.WaitingFor is { } drive)
+        {
+            // An unplugged USB disk: the job holds and goes on by itself once the drive is back (Cancel ends it).
+            StateText = L.Get("StateWaitingForDrive");
+            Detail = L.Format("WaitingForDriveDetail", drive.TrimEnd('\\'));
+        }
         else
         {
             StateText = L.Get(IsPaused ? "StatePaused" : "StateRunning");

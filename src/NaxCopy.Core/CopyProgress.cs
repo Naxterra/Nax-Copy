@@ -11,6 +11,7 @@ namespace NaxCopy.Core;
 /// <param name="WorkingTime">Time during which at least one worker was copying (deleting, for a delete job). The copy rate is measured
 /// against this, so the time spent checking or waiting for a conflict answer doesn't drag it down.</param>
 /// <param name="VerifyingTime">Time during which at least one worker was checking a copy; the rate of the check is measured against it.</param>
+/// <param name="WaitingFor">A drive the job lost (unplugged, not ready) and waits for, e.g. "F:\"; null while nothing is missing.</param>
 public readonly record struct ProgressSnapshot(
     JobState State,
     long TotalFiles,
@@ -30,7 +31,8 @@ public readonly record struct ProgressSnapshot(
     long BytesCompared = 0,
     bool Copying = true,
     TimeSpan WorkingTime = default,
-    TimeSpan VerifyingTime = default)
+    TimeSpan VerifyingTime = default,
+    string? WaitingFor = null)
 {
     /// <summary>Copying and checking together: a move to a slow disk spends about as long reading the copy back as writing it.</summary>
     public double Fraction =>
@@ -64,6 +66,7 @@ public sealed class CopyProgress
     internal long ComparedReads;
     internal readonly ActivityClock Copying;
     internal readonly ActivityClock Verifying;
+    internal volatile string? WaitingFor;
 
     public CopyProgress()
     {
@@ -90,7 +93,8 @@ public sealed class CopyProgress
         Interlocked.Read(ref ComparedReads) / 2,
         Copying.IsActive,
         Copying.Elapsed,
-        Verifying.Elapsed);
+        Verifying.Elapsed,
+        WaitingFor);
 }
 
 /// <summary>

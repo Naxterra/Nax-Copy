@@ -85,6 +85,22 @@
         <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}" Value="Nax-Copy delete hook" Type="string" />
       </Component>
 
+      <!--
+        "Delete with Nax-Copy" (0.1.12): a context-menu verb for files and folders (classic menu; on Windows 11 under
+        "Show more options"). DelegateExecute = IExecuteCommand in the same DLL; Player = one call for any number of
+        items. Nax-Copy asks before deleting. Its own component, like the delete hook.
+      -->
+      <Component Id="ExplorerDeleteCommand" Directory="INSTALLFOLDER" Guid="{9E728328-7B59-461D-9567-63D33DE7BE2B}" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}" Value="Nax-Copy delete command" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}\InprocServer32" Value="[INSTALLFOLDER]NaxCopyShell.dll" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\AllFilesystemObjects\shell\NaxCopy.Delete" Name="MUIVerb" Value="!(loc.DeleteVerb)" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\AllFilesystemObjects\shell\NaxCopy.Delete" Name="Icon" Value="[INSTALLFOLDER]Nax-Copy.exe,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\AllFilesystemObjects\shell\NaxCopy.Delete" Name="MultiSelectModel" Value="Player" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\AllFilesystemObjects\shell\NaxCopy.Delete\command" Name="DelegateExecute" Value="{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}" Value="Nax-Copy delete command" Type="string" />
+      </Component>
+
       <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="{9A3C12EB-4A55-414F-AD71-B7A4D85F8D04}">
         <Shortcut
             Id="NaxCopyStartMenuShortcut"

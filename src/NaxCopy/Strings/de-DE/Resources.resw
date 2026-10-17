@@ -21,6 +21,13 @@
   <data name="ConflictSource" xml:space="preserve"><value>Neu</value></data>
   <data name="ConflictTarget" xml:space="preserve"><value>Vorhanden</value></data>
   <data name="ConflictTitle" xml:space="preserve"><value>Datei existiert bereits</value></data>
+  <data name="DeleteConfirmBody" xml:space="preserve"><value>Sie werden nicht in den Papierkorb verschoben und lassen sich nicht wiederherstellen.</value></data>
+  <data name="DeleteConfirmButton" xml:space="preserve"><value>Endgültig löschen</value></data>
+  <data name="DeleteConfirmMore" xml:space="preserve"><value>und {0} weitere</value></data>
+  <data name="DeleteConfirmTitle" xml:space="preserve"><value>{0} Elemente endgültig löschen?</value></data>
+  <data name="DeleteConfirmTitleOne" xml:space="preserve"><value>{0} Element endgültig löschen?</value></data>
+  <data name="DialogCancel" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="DialogClose" xml:space="preserve"><value>Schließen</value></data>
   <data name="DoneCopied" xml:space="preserve"><value>{0} kopiert</value></data>
   <data name="DoneDeleteTime" xml:space="preserve"><value>{0} freigegeben in {1} ({2} Elemente/s)</value></data>
   <data name="DoneDeleted" xml:space="preserve"><value>{0} gelöscht</value></data>
@@ -38,6 +45,11 @@
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="FromRecycleBin" xml:space="preserve"><value>dem Papierkorb ({0})</value></data>
+  <data name="HistoryButton.Content" xml:space="preserve"><value>Verlauf</value></data>
+  <data name="HistoryClear" xml:space="preserve"><value>Verlauf leeren</value></data>
+  <data name="HistoryEmpty" xml:space="preserve"><value>Noch keine erledigten Aufträge.</value></data>
+  <data name="HistoryMoreFailures" xml:space="preserve"><value>und {0} weitere Fehler</value></data>
+  <data name="HistoryTitle" xml:space="preserve"><value>Verlauf</value></data>
   <data name="OpenTargetButton.Content" xml:space="preserve"><value>Ziel öffnen</value></data>
   <data name="Pause" xml:space="preserve"><value>Pausieren</value></data>
   <data name="PolicyAsk" xml:space="preserve"><value>Fragen</value></data>
@@ -90,6 +102,7 @@
   <data name="StatePlanning" xml:space="preserve"><value>Wird vorbereitet…</value></data>
   <data name="StateRunning" xml:space="preserve"><value>Läuft</value></data>
   <data name="StateWaiting" xml:space="preserve"><value>Wartet</value></data>
+  <data name="StateWaitingForDrive" xml:space="preserve"><value>Wartet auf Laufwerk</value></data>
   <data name="SummaryFinished" xml:space="preserve"><value>{0} erledigt</value></data>
   <data name="SummaryRunning" xml:space="preserve"><value>{0} laufen</value></data>
   <data name="SummaryRunningOne" xml:space="preserve"><value>{0} läuft</value></data>
@@ -109,4 +122,5 @@
   <data name="TitleMoveCountOne" xml:space="preserve"><value>{0} Datei ({1}) nach {2} verschieben</value></data>
   <data name="TitleMoveOne" xml:space="preserve"><value>{0} Element nach {1} verschieben</value></data>
   <data name="WaitingDetail" xml:space="preserve"><value>Wartet auf den Auftrag, der dasselbe Laufwerk nutzt. „Jetzt starten“ lässt beide gleichzeitig laufen.</value></data>
+  <data name="WaitingForDriveDetail" xml:space="preserve"><value>{0} ist nicht erreichbar. Der Auftrag geht weiter, sobald das Laufwerk wieder da ist; „Abbrechen“ beendet ihn.</value></data>
 </root>

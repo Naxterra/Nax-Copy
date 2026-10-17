@@ -8,5 +8,6 @@
   <String Id="DowngradeError" Value="A newer version of Nax-Copy is already installed." />
   <String Id="MainFeatureTitle" Value="Nax-Copy" />
   <String Id="ShortcutDescription" Value="Copy jobs and settings" />
+  <String Id="DeleteVerb" Value="Delete with Nax-Copy" />
   <String Id="ArpComments" Value="Takes over copy, paste and drag in Explorer and copies many small files quickly." />
 </WixLocalization>

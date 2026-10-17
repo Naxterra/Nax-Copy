@@ -61,21 +61,48 @@ public sealed class JobQueue
         }
     }
 
-    public QueuedJob Enqueue(CopyRequest request, CopyOptions options, Func<ConflictInfo, CancellationToken, Task<ConflictResolution>>? conflictResolver = null) =>
-        Add(request, new CopyJob(request, options) { ConflictResolver = conflictResolver }, isRetry: false);
+    public QueuedJob Enqueue(CopyRequest request, CopyOptions options, Func<ConflictInfo, CancellationToken, Task<ConflictResolution>>? conflictResolver = null, bool isRetry = false) =>
+        Add(request, new CopyJob(request, options) { ConflictResolver = conflictResolver }, isRetry);
 
-    /// <summary>Queues the failed files of a finished job again. Targets left by a failed attempt are overwritten.</summary>
+    /// <summary>
+    /// The retry of a finished delete: exactly the items that failed (not whatever is in their folders by now), and
+    /// then their parent folders up to the selected ones, each only if it is empty. Null when nothing is left to retry.
+    /// The caller decides whether it needs administrator rights (an item may have failed with "access denied").
+    /// </summary>
+    public static CopyRequest? DeleteRetryRequest(QueuedJob finished)
+    {
+        if (finished.Request.Mode != CopyMode.Delete || finished.Result is not { Failures.Count: > 0 } result)
+            return null;
+        var failed = result.Failures.Select(static f => f.Source.TrimEnd('\\')).Where(static s => s.Length > 0 && Path.Exists(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        failed = failed.Where(item => !failed.Any(other => IsInside(item, other))).ToList(); // a failed folder covers what failed inside it
+        if (failed.Count == 0)
+            return null;
+
+        var roots = finished.Request.Sources.Select(static s => Path.GetFullPath(s).TrimEnd('\\')).Concat(finished.Request.RemoveIfEmpty).ToList();
+        var parents = new List<string>();
+        foreach (var item in failed)
+        {
+            var root = roots.Where(r => IsInside(item, r)).MaxBy(static r => r.Length);
+            for (var parent = Path.GetDirectoryName(item); root is not null && parent is not null && parent.Length >= root.Length; parent = Path.GetDirectoryName(parent))
+                parents.Add(parent);
+        }
+        if (finished.Request.Destination.Length > 0)
+            parents.Add(finished.Request.Destination); // the folder Explorer left (too big for the Recycle Bin)
+        return new CopyRequest(failed, "", CopyMode.Delete)
+        {
+            RemoveIfEmpty = parents.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(static p => p.Count(static c => c == '\\')).ToList(),
+        };
+    }
+
+    private static bool IsInside(string path, string folder) =>
+        path.Length > folder.Length + 1 && path[folder.Length] == '\\' && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Queues the failed items of a finished job again. Targets left by a failed attempt are overwritten.</summary>
     public QueuedJob? EnqueueRetry(QueuedJob finished, CopyOptions options)
     {
         if (finished.Request.Mode == CopyMode.Delete)
-        {
-            // Deleting again what is still there retries exactly the items that failed.
-            var remaining = finished.Request.Sources.Where(Path.Exists).ToList();
-            if (remaining.Count == 0 || finished.Result is not { Failures.Count: > 0 })
-                return null;
-            var request = finished.Request with { Sources = remaining };
-            return Add(request, new CopyJob(request, options), isRetry: true);
-        }
+            return DeleteRetryRequest(finished) is { } request ? Add(request, new CopyJob(request, options), isRetry: true) : null;
         if (finished.Job.Plan is not { } plan || finished.Result is not { Failures.Count: > 0 } result)
             return null;
         options.Conflict = ConflictPolicy.Overwrite;
@@ -103,17 +130,20 @@ public sealed class JobQueue
 
     private QueuedJob Add(CopyRequest request, CopyJob job, bool isRetry)
     {
+        // Every disk the job touches: items of one job can come from several drives. One probe per volume.
         var volumes = new List<VolumeMedia>();
-        var paths = request.Mode == CopyMode.Delete ? request.Sources.Take(1) : request.Sources.Take(1).Append(ExistingAncestor(request.Destination));
+        var paths = request.Mode == CopyMode.Delete ? request.Sources : request.Sources.Append(ExistingAncestor(request.Destination));
+        var probedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in paths)
         {
             try
             {
-                volumes.Add(VolumeProbe.Probe(path));
+                if (probedRoots.Add(VolumeProbe.GetVolumeRoot(path)))
+                    volumes.Add(VolumeProbe.Probe(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                // Unknown volume: the job simply doesn't wait for anything.
+                // Unknown volume: the job simply doesn't wait for it.
             }
         }
 

@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.1.12 (2026-10-17)
+
+Fixes from an external code review (all reproduced or confirmed in the code, each with a smoke test now):
+
+- **Moving a junction to another drive emptied its target.** A selected junction or directory link was followed: its
+  target's files were copied and then deleted through the link. Such a move is now refused with a visible error; a
+  move within the drive still renames the link, and a copy still copies what the link points to (as Explorer does).
+- **Recycling could turn into a permanent delete.** The copy hook remembered folders per Explorer progress window and
+  never forgot them. A folder recycled and then created again at the same path, with something inside it recycled in
+  the same window, was taken as Explorer recursing into a permanent delete. Remembered folders now carry their file ID.
+- **A handed-over delete could be lost.** A delete arriving while the window was about to close by itself (within its
+  400 ms collection window) was dropped; Explorer had already skipped the folder, so it simply stayed. Accepted
+  hand-offs now keep Nax-Copy open until they are queued.
+- "Fehlgeschlagene wiederholen" after a delete deletes exactly the items that failed, then their folders if empty,
+  instead of whatever is in the selected folders by now. Items that failed with "access denied" go through UAC.
+- A move with items from two drives decided rename-or-copy from the first item only (the other drive's items failed
+  with error 17). It is decided per item now, and the queue counts every drive a job touches.
+- A folder that can't be read during a delete is reported as itself ("access denied"), not hidden behind its parent's
+  "directory not empty".
+- A folder Explorer leaves behind (too big for the Recycle Bin) that still has content is an error the card shows,
+  not a note; Nax-Copy waits as long as Explorer keeps deleting in it, instead of 10 s. A Recycle Bin record that
+  can't be removed is an error too.
+- Cancelling a job in its last moment could write to freed memory.
+- Retrying a copy reads folders again that couldn't be read the first time.
+- Replacing an existing file copies to a temporary name first; a copy that stops half way leaves the original intact.
+- Moves between drives keep the creation times of files and folders, as Windows' own move does (checked against it).
+- The free-space check counts only what a copy really adds when it replaces existing files.
+- Explorer extension: target folders longer than 260 characters are taken over too.
+- A dialog right after Nax-Copy started (e.g. a conflict) could fail because the window wasn't loaded yet.
+
+New:
+
+- **"Mit Nax-Copy löschen"** in the context menu of files and folders (classic menu; on Windows 11 under
+  "Weitere Optionen anzeigen"). Hands the whole selection over; Nax-Copy asks before deleting permanently. This is
+  how files can be deleted with Nax-Copy: Explorer's Delete key never reports files to it.
+- **Verlauf**: finished jobs are kept (newest 1,000) and listed with counts, time and the first errors.
+- **Lost drives**: when a USB disk is unplugged or not ready, the job waits ("Wartet auf Laufwerk F:") and goes on
+  once it is back, instead of failing every remaining file.
+
+Speed:
+
+- Checking copies of many small files costs half as much: buffers are reused, and source and copy are read at the
+  same time only for large files (20,000 small files with verification: 1,910 → 2,100 files/s).
+- Measured with a cold cache: reading small files from a USB hard disk is fastest with 8 parallel readers
+  (1,710–1,822 files/s; 1 reader 579–634), which is what Nax-Copy already uses. No change needed.
+
 ## 0.1.11 (2026-10-10)
 
 - Fixed two side effects of 0.1.10's speed measurement: the speed started near 0 and climbed for about 10 seconds

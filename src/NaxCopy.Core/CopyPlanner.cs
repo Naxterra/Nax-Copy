@@ -5,7 +5,8 @@ namespace NaxCopy.Core;
 public sealed record PlannedDirectory(string Source, string Target, FileAttributes Attributes, DateTime CreationUtc, DateTime LastWriteUtc);
 
 /// <param name="Rename">Same-volume move: the item is renamed with MoveFileEx instead of copied. Also used for whole top-level folders.</param>
-public sealed record PlannedFile(string Source, string Target, long Size, DateTime LastWriteUtc, bool Rename = false, bool IsDirectory = false);
+/// <param name="CreationUtc">Restored on the copy of a move, as Windows' own move between drives does (a copy gets a new one).</param>
+public sealed record PlannedFile(string Source, string Target, long Size, DateTime LastWriteUtc, bool Rename = false, bool IsDirectory = false, DateTime CreationUtc = default);
 
 public sealed class CopyPlan
 {
@@ -27,14 +28,30 @@ public sealed class CopyPlan
     /// <summary>Source folders to remove after a move, deepest first. Only removed when empty.</summary>
     public List<string> SourceDirectoriesToRemove { get; } = [];
 
-    /// <summary>Plan for re-running only the files that failed in an earlier job.</summary>
+    /// <summary>
+    /// Plan for re-running only what failed in an earlier job: the failed files, and folders that couldn't be read
+    /// while planning, which are read again now (their files were never in the plan).
+    /// </summary>
     public static CopyPlan ForRetry(CopyPlan original, IEnumerable<ItemFailure> failures)
     {
-        var failed = new HashSet<string>(failures.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
+        var failureList = failures.ToList();
+        var failed = new HashSet<string>(failureList.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
         var retry = new CopyPlan { Mode = original.Mode, Destination = original.Destination };
         retry.Directories.AddRange(original.Directories);
         retry.Files.AddRange(original.Files.Where(f => failed.Contains(f.Source)));
+        var planned = new HashSet<string>(original.Files.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
+        // Read errors carry a Windows error code; "into itself" and refused links don't, and are not retried.
+        foreach (var folder in failureList.Where(f => f.ErrorCode != 0 && f.Source.Length > 0 && f.Target.Length > 0
+                     && !planned.Contains(f.Source) && Directory.Exists(f.Source) && !CopyPlanner.IsSameOrInside(original.Destination, f.Source)))
+            CopyPlanner.AddFolder(retry, folder.Source, folder.Target);
+        var unique = retry.Files.DistinctBy(static f => f.Source, StringComparer.OrdinalIgnoreCase).ToList();
+        retry.Files.Clear();
+        retry.Files.AddRange(unique);
         retry.SourceDirectoriesToRemove.AddRange(original.SourceDirectoriesToRemove);
+        var ordered = retry.SourceDirectoriesToRemove.Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(static d => d.Count(static c => c == '\\')).ToList();
+        retry.SourceDirectoriesToRemove.Clear();
+        retry.SourceDirectoriesToRemove.AddRange(ordered);
         return retry;
     }
 }
@@ -55,14 +72,19 @@ public static class CopyPlanner
     {
         var destination = Normalize(request.Destination);
         var plan = new CopyPlan { Mode = request.Mode, Destination = destination };
-        var rename = request.Mode == CopyMode.Move
-            && request.Sources.Count > 0
-            && VolumeProbe.SameVolume(request.Sources[0], ExistingAncestor(destination));
+        var destinationAncestor = ExistingAncestor(destination);
+        // Rename or copy is decided per item: a move from C: and D: to D: renames the D: items and copies the C: ones.
+        // Items of one selection share their folder, so the volume lookup is done once per folder.
+        var sameVolumeByFolder = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var rawSource in request.Sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var source = Normalize(rawSource);
+            var folderKey = Path.GetDirectoryName(source) ?? source;
+            if (request.Mode == CopyMode.Move && !sameVolumeByFolder.ContainsKey(folderKey))
+                sameVolumeByFolder[folderKey] = VolumeProbe.SameVolume(source, destinationAncestor);
+            var rename = request.Mode == CopyMode.Move && sameVolumeByFolder[folderKey];
             var info = new DirectoryInfo(source);
             var isDirectory = info.Exists;
             if (!isDirectory && !File.Exists(source))
@@ -89,6 +111,16 @@ public static class CopyPlanner
                 target = PathNames.Unique(target); // pasting into the same folder makes a numbered copy
             }
 
+            // A selected junction or directory symlink: a copy follows it (what Explorer does, and the user picked it),
+            // but a move other than a plain rename would copy its target's files and then delete them through the link.
+            if (isDirectory && request.Mode == CopyMode.Move && (info.Attributes & FileAttributes.ReparsePoint) != 0
+                && info.LinkTarget is { } linkTarget && !(rename && !Directory.Exists(target)))
+            {
+                plan.Problems.Add(new ItemFailure(source, target,
+                    $"{source} is a link to {linkTarget}. Links are only moved within one drive; nothing was copied or deleted.", 0));
+                continue;
+            }
+
             if (rename && !(isDirectory && Directory.Exists(target)))
             {
                 // Cheapest possible move: one rename for the whole item. Existing target files go through conflict handling.
@@ -100,7 +132,7 @@ public static class CopyPlanner
             if (!isDirectory)
             {
                 var file = new FileInfo(source);
-                plan.Files.Add(new PlannedFile(source, target, file.Length, file.LastWriteTimeUtc, Rename: rename));
+                plan.Files.Add(new PlannedFile(source, target, file.Length, file.LastWriteTimeUtc, Rename: rename, CreationUtc: file.CreationTimeUtc));
                 continue;
             }
 
@@ -108,6 +140,13 @@ public static class CopyPlanner
         }
 
         return plan;
+    }
+
+    /// <summary>Adds a folder and everything below it, as planning does (used to read a folder again on retry).</summary>
+    internal static void AddFolder(CopyPlan plan, string source, string target)
+    {
+        var rename = plan.Mode == CopyMode.Move && VolumeProbe.SameVolume(source, ExistingAncestor(plan.Destination));
+        Walk(plan, new DirectoryInfo(source), target, rename, CancellationToken.None);
     }
 
     private static void Walk(CopyPlan plan, DirectoryInfo root, string rootTarget, bool rename, CancellationToken cancellationToken)
@@ -142,7 +181,7 @@ public static class CopyPlanner
                 var entryTarget = Path.Combine(target, entry.Name);
                 if (!entry.IsDirectory)
                 {
-                    plan.Files.Add(new PlannedFile(entry.Path, entryTarget, entry.Length, entry.LastWriteUtc, Rename: rename));
+                    plan.Files.Add(new PlannedFile(entry.Path, entryTarget, entry.Length, entry.LastWriteUtc, Rename: rename, CreationUtc: entry.CreationUtc));
                     continue;
                 }
 
@@ -171,7 +210,7 @@ public static class CopyPlanner
         return full.Length > (root?.Length ?? 0) ? full.TrimEnd('\\', '/') : full;
     }
 
-    private static bool IsSameOrInside(string path, string folder) =>
+    internal static bool IsSameOrInside(string path, string folder) =>
         string.Equals(path, folder, StringComparison.OrdinalIgnoreCase)
         || path.StartsWith(folder.EndsWith('\\') ? folder : folder + "\\", StringComparison.OrdinalIgnoreCase);
 

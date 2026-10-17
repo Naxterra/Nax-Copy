@@ -21,6 +21,13 @@
   <data name="ConflictSource" xml:space="preserve"><value>New</value></data>
   <data name="ConflictTarget" xml:space="preserve"><value>Existing</value></data>
   <data name="ConflictTitle" xml:space="preserve"><value>File already exists</value></data>
+  <data name="DeleteConfirmBody" xml:space="preserve"><value>They are not moved to the Recycle Bin and can't be restored.</value></data>
+  <data name="DeleteConfirmButton" xml:space="preserve"><value>Delete permanently</value></data>
+  <data name="DeleteConfirmMore" xml:space="preserve"><value>and {0} more</value></data>
+  <data name="DeleteConfirmTitle" xml:space="preserve"><value>Delete {0} items permanently?</value></data>
+  <data name="DeleteConfirmTitleOne" xml:space="preserve"><value>Delete {0} item permanently?</value></data>
+  <data name="DialogCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="DialogClose" xml:space="preserve"><value>Close</value></data>
   <data name="DoneCopied" xml:space="preserve"><value>{0} copied</value></data>
   <data name="DoneDeleteTime" xml:space="preserve"><value>{0} freed in {1} ({2} items/s)</value></data>
   <data name="DoneDeleted" xml:space="preserve"><value>{0} deleted</value></data>
@@ -38,6 +45,11 @@
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
   <data name="FromRecycleBin" xml:space="preserve"><value>the Recycle Bin ({0})</value></data>
+  <data name="HistoryButton.Content" xml:space="preserve"><value>History</value></data>
+  <data name="HistoryClear" xml:space="preserve"><value>Clear history</value></data>
+  <data name="HistoryEmpty" xml:space="preserve"><value>No finished jobs yet.</value></data>
+  <data name="HistoryMoreFailures" xml:space="preserve"><value>and {0} more errors</value></data>
+  <data name="HistoryTitle" xml:space="preserve"><value>History</value></data>
   <data name="OpenTargetButton.Content" xml:space="preserve"><value>Open destination</value></data>
   <data name="Pause" xml:space="preserve"><value>Pause</value></data>
   <data name="PolicyAsk" xml:space="preserve"><value>Ask</value></data>
@@ -90,6 +102,7 @@
   <data name="StatePlanning" xml:space="preserve"><value>Preparing…</value></data>
   <data name="StateRunning" xml:space="preserve"><value>Running</value></data>
   <data name="StateWaiting" xml:space="preserve"><value>Waiting</value></data>
+  <data name="StateWaitingForDrive" xml:space="preserve"><value>Waiting for drive</value></data>
   <data name="SummaryFinished" xml:space="preserve"><value>{0} finished</value></data>
   <data name="SummaryRunning" xml:space="preserve"><value>{0} running</value></data>
   <data name="SummaryRunningOne" xml:space="preserve"><value>{0} running</value></data>
@@ -109,4 +122,5 @@
   <data name="TitleMoveCountOne" xml:space="preserve"><value>Move {0} file ({1}) to {2}</value></data>
   <data name="TitleMoveOne" xml:space="preserve"><value>Move {0} item to {1}</value></data>
   <data name="WaitingDetail" xml:space="preserve"><value>Waits for the job that uses the same drive. “Start now” runs both at once.</value></data>
+  <data name="WaitingForDriveDetail" xml:space="preserve"><value>{0} can't be reached. The job goes on as soon as the drive is back; Cancel ends it.</value></data>
 </root>

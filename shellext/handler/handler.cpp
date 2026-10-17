@@ -18,6 +18,11 @@
 //     over; Explorer deletes the folder's own files and leaves the folder, which Nax-Copy removes once it is empty.
 //   - Recycle Bin (delete an item there, or "Empty Recycle Bin"): each item's content folder X:\$RECYCLE.BIN\<SID>\$R…
 //     arrives without FOF_ALLOWUNDO -> taken over; Nax-Copy also deletes its $I… record. Declined, Explorer keeps both.
+// The shell never calls copy hooks for files, so files always stay with Explorer there.
+//
+// "Delete with Nax-Copy": a context-menu verb (AllFilesystemObjects\shell\NaxCopy.Delete, DelegateExecute =
+// IExecuteCommand) for any selection of files and folders. It hands the whole selection over; Nax-Copy asks before
+// deleting, since nobody else has.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -39,6 +44,8 @@ static LONG g_locks;
 static const CLSID CLSID_NaxCopyHandler = {0x71612210, 0x29a3, 0x46fa, {0xa7, 0x53, 0x43, 0x71, 0x08, 0xca, 0x15, 0xb9}};
 // {5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}
 static const CLSID CLSID_NaxCopyDeleteHook = {0x5d2c8a3e, 0x9b47, 0x4e1f, {0xa6, 0xd0, 0x7c, 0x3b, 0x91, 0xe4, 0xf2, 0x58}};
+// {B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}
+static const CLSID CLSID_NaxCopyDeleteCommand = {0xb6f0d3a1, 0x7c2e, 0x4f59, {0x9a, 0x84, 0x2e, 0x1d, 0x6c, 0x5b, 0x7f, 0x30}};
 
 static const UINT CommandCopy = 1;   // Explorer's own drop-menu command ids
 static const UINT CommandMove = 2;
@@ -127,10 +134,16 @@ std::wstring VolumeOf(const std::wstring& path)
     return GetVolumePathNameW(path.c_str(), volume, MAX_PATH) ? std::wstring(volume) : std::wstring();
 }
 
+// \\?\ form for paths at or beyond MAX_PATH, which explorer.exe (not long-path aware) can't open otherwise.
+std::wstring Extended(const std::wstring& path)
+{
+    return path.size() >= MAX_PATH - 12 && path.rfind(L"\\\\", 0) != 0 ? L"\\\\?\\" + path : path;
+}
+
 // Local fixed or removable drive, and the item really exists (zip contents, phones and other virtual items don't).
 bool IsLocalExistingPath(const std::wstring& path)
 {
-    if (path.size() < 3 || path[1] != L':' || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+    if (path.size() < 3 || path[1] != L':' || GetFileAttributesW(Extended(path).c_str()) == INVALID_FILE_ATTRIBUTES)
         return false;
     wchar_t root[4] = {path[0], L':', L'\\', 0};
     UINT type = GetDriveTypeW(root);
@@ -235,10 +248,10 @@ bool OverlappedIo(HANDLE pipe, bool write, void* data, DWORD size, DWORD timeout
     return ok;
 }
 
-enum : DWORD { ModeCopy = 0, ModeMove = 1, ModeDelete = 2 };
+enum : DWORD { ModeCopy = 0, ModeMove = 1, ModeDelete = 2, ModeDeleteAsk = 3 };
 
-// Message: magic, operation (0 copy, 1 move, 2 delete), destination, count, sources; strings are length-prefixed
-// UTF-16. For a delete the destination is the folder to remove once it is empty, or "".
+// Message: magic, operation (0 copy, 1 move, 2 delete, 3 delete after asking), destination, count, sources; strings
+// are length-prefixed UTF-16. For a delete the destination is the folder to remove once it is empty, or "".
 // Nax-Copy answers one byte (1 = accepted) as soon as it has parsed the request.
 bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std::wstring>& sources)
 {
@@ -252,7 +265,7 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
         AllowSetForegroundWindow(server);
 
     std::vector<BYTE> message;
-    AppendUInt32(message, mode == ModeDelete ? HandoffMagicDelete : HandoffMagic);
+    AppendUInt32(message, mode >= ModeDelete ? HandoffMagicDelete : HandoffMagic);
     AppendUInt32(message, mode);
     AppendString(message, destination);
     AppendUInt32(message, static_cast<DWORD>(sources.size()));
@@ -266,7 +279,7 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
         && OverlappedIo(pipe, false, &ack, 1, AckTimeoutMs)
         && ack == 1;
     CloseHandle(pipe);
-    static const wchar_t* names[] = {L"copy", L"move", L"delete"};
+    static const wchar_t* names[] = {L"copy", L"move", L"delete", L"delete (ask)"};
     Log(L"hand-off %s: %s, %zu source(s) -> \"%s\"", accepted ? L"accepted" : L"FAILED", names[mode], sources.size(), destination.c_str());
     return accepted;
 }
@@ -341,10 +354,44 @@ void StartOperation(bool move, HWND owner, const std::wstring& destination, cons
 
 // Folders Explorer deletes itself, per operation (its progress window). A folder reported below one of them is
 // Explorer recursing, i.e. deleting that folder permanently. An operation whose hand-off failed takes nothing over.
+// A window handle can outlive one operation (one progress window shows several), so each kept folder also carries its
+// file ID: a folder recycled earlier and created again at the same path is a different folder, and something recycled
+// inside it must not look like Explorer recursing into a permanent delete (review 2026-10-17).
+struct FileIdentity
+{
+    bool valid = false;
+    ULONGLONG volume = 0;
+    FILE_ID_128 id = {};
+
+    bool operator==(const FileIdentity& other) const
+    {
+        return valid && other.valid && volume == other.volume && memcmp(&id, &other.id, sizeof(id)) == 0;
+    }
+};
+
+FileIdentity IdentityOf(const std::wstring& path)
+{
+    FileIdentity identity;
+    HANDLE handle = CreateFileW(Extended(path).c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return identity;
+    FILE_ID_INFO info = {};
+    if (GetFileInformationByHandleEx(handle, FileIdInfo, &info, sizeof(info)))
+    {
+        identity.valid = true;
+        identity.volume = info.VolumeSerialNumber;
+        identity.id = info.FileId;
+    }
+    CloseHandle(handle);
+    return identity;
+}
+
 struct KeptFolder
 {
     HWND window;
     std::wstring path;
+    FileIdentity identity;
 };
 SRWLOCK g_deleteLock = SRWLOCK_INIT;
 std::vector<KeptFolder> g_kept;
@@ -356,21 +403,28 @@ bool IsInside(const std::wstring& path, const std::wstring& folder)
         && CompareStringOrdinal(path.c_str(), static_cast<int>(folder.size()), folder.c_str(), static_cast<int>(folder.size()), TRUE) == CSTR_EQUAL;
 }
 
+// The deepest kept folder above path that is still the same folder (same file ID) as when it was kept.
 std::wstring KeptFolderAbove(HWND window, const std::wstring& path)
 {
-    std::wstring deepest;
+    std::vector<KeptFolder> candidates;
     AcquireSRWLockShared(&g_deleteLock);
     for (const auto& kept : g_kept)
-        if (kept.window == window && IsInside(path, kept.path) && kept.path.size() > deepest.size())
-            deepest = kept.path;
+        if (kept.window == window && IsInside(path, kept.path))
+            candidates.push_back(kept);
     ReleaseSRWLockShared(&g_deleteLock);
+
+    std::wstring deepest;
+    for (const auto& kept : candidates) // file system calls outside the lock
+        if (kept.path.size() > deepest.size() && kept.identity == IdentityOf(kept.path))
+            deepest = kept.path;
     return deepest;
 }
 
 void Keep(HWND window, const std::wstring& path)
 {
+    FileIdentity identity = IdentityOf(path);
     AcquireSRWLockExclusive(&g_deleteLock);
-    g_kept.push_back({window, path});
+    g_kept.push_back({window, path, identity});
     if (g_kept.size() > 512)
         g_kept.erase(g_kept.begin());
     ReleaseSRWLockExclusive(&g_deleteLock);
@@ -441,9 +495,10 @@ UINT DecideDelete(HWND window, UINT flags, const wchar_t* source, DWORD attribut
         || OperationFailed(window) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || (inRecycleBin && !binItem))
     {
         Keep(window, path);
-        Log(L"delete left to Explorer: \"%s\" flags=0x%X recycling=%d", path.c_str(), flags, recycling);
+        Log(L"delete left to Explorer: \"%s\" flags=0x%X recycling=%d window=%p above=\"%s\"", path.c_str(), flags, recycling, window, above.c_str());
         return IDYES;
     }
+    Log(L"delete taken over: \"%s\" flags=0x%X window=%p above=\"%s\"", path.c_str(), flags, window, above.c_str());
     if (HandOff(ModeDelete, above, {path}))
         return IDNO; // Explorer skips the folder; Nax-Copy deletes it
     MarkOperationFailed(window);
@@ -492,14 +547,21 @@ public:
             return S_OK;
         }
 
-        wchar_t destination[MAX_PATH];
-        if (!SHGetPathFromIDListW(folder, destination) || !IsLocalExistingPath(destination))
+        // SHGetNameFromIDList, not SHGetPathFromIDList: the latter stops at MAX_PATH (review 2026-10-17).
+        PWSTR destination = nullptr;
+        if (FAILED(SHGetNameFromIDList(folder, SIGDN_FILESYSPATH, &destination)))
         {
-            Log(L"Initialize: destination is not a local folder");
+            Log(L"Initialize: destination is not a file system folder");
             return S_OK;
         }
         // Targets that need administrator rights are taken over too: Nax-Copy asks for elevation itself (UAC).
         m_destination = destination;
+        CoTaskMemFree(destination);
+        if (!IsLocalExistingPath(m_destination))
+        {
+            Log(L"Initialize: destination is not a local folder");
+            return S_OK;
+        }
 
         FORMATETC format = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
         STGMEDIUM medium = {};
@@ -614,12 +676,137 @@ public:
     }
 };
 
-class Factory final : public IClassFactory
+// "Delete with Nax-Copy": the whole selection goes to Nax-Copy, which asks first. If Nax-Copy can't be reached
+// nothing is deleted (the user chose Nax-Copy; deleting through Explorer instead would be a different operation).
+struct DeleteWork
 {
-    bool m_deleteHook;
+    std::vector<std::wstring> paths;
+};
+
+DWORD WINAPI RunDeleteCommand(void* parameter)
+{
+    auto work = static_cast<DeleteWork*>(parameter);
+    if (!HandOff(ModeDeleteAsk, L"", work->paths))
+    {
+        MessageBoxW(nullptr,
+                    GermanUi() ? L"Nax-Copy konnte nicht erreicht werden. Es wurde nichts gelöscht."
+                               : L"Nax-Copy could not be reached. Nothing was deleted.",
+                    L"Nax-Copy", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    }
+    delete work;
+    InterlockedDecrement(&g_objects);
+    FreeLibraryAndExitThread(g_module, 0);
+}
+
+class DeleteCommand final : public IExecuteCommand, public IObjectWithSelection
+{
+    LONG m_refs = 1;
+    IShellItemArray* m_selection = nullptr;
 
 public:
-    constexpr explicit Factory(bool deleteHook) : m_deleteHook(deleteHook) {}
+    DeleteCommand() { InterlockedIncrement(&g_objects); }
+    ~DeleteCommand()
+    {
+        if (m_selection)
+            m_selection->Release();
+        InterlockedDecrement(&g_objects);
+    }
+
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        static const QITAB table[] = {
+            QITABENT(DeleteCommand, IExecuteCommand),
+            QITABENT(DeleteCommand, IObjectWithSelection),
+            {nullptr, 0},
+        };
+        return QISearch(this, table, riid, ppv);
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_refs); }
+    IFACEMETHODIMP_(ULONG) Release() override
+    {
+        LONG refs = InterlockedDecrement(&m_refs);
+        if (refs == 0)
+            delete this;
+        return refs;
+    }
+
+    IFACEMETHODIMP SetKeyState(DWORD) override { return S_OK; }
+    IFACEMETHODIMP SetParameters(LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP SetPosition(POINT) override { return S_OK; }
+    IFACEMETHODIMP SetShowWindow(int) override { return S_OK; }
+    IFACEMETHODIMP SetNoShowUI(BOOL) override { return S_OK; }
+    IFACEMETHODIMP SetDirectory(LPCWSTR) override { return S_OK; }
+
+    IFACEMETHODIMP Execute() override
+    {
+        if (!m_selection)
+            return S_OK;
+        auto work = new (std::nothrow) DeleteWork();
+        if (!work)
+            return E_OUTOFMEMORY;
+        DWORD count = 0;
+        m_selection->GetCount(&count);
+        for (DWORD i = 0; i < count; i++)
+        {
+            IShellItem* item = nullptr;
+            if (FAILED(m_selection->GetItemAt(i, &item)))
+                continue;
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+            {
+                std::wstring text = path;
+                CoTaskMemFree(path);
+                if (IsLocalExistingPath(text) && !IsVolumeRoot(text))
+                    work->paths.push_back(std::move(text));
+            }
+            item->Release();
+        }
+        Log(L"delete command: %lu selected, %zu handed over", count, work->paths.size());
+        if (work->paths.empty())
+        {
+            delete work;
+            return S_OK;
+        }
+        // Explorer waits for Execute; the hand-off (and starting Nax-Copy.exe) runs on its own thread.
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&RunDeleteCommand), &self);
+        InterlockedIncrement(&g_objects);
+        HANDLE thread = CreateThread(nullptr, 0, RunDeleteCommand, work, 0, nullptr);
+        if (thread)
+        {
+            CloseHandle(thread);
+            return S_OK;
+        }
+        InterlockedDecrement(&g_objects);
+        FreeLibrary(self);
+        delete work;
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    IFACEMETHODIMP SetSelection(IShellItemArray* selection) override
+    {
+        if (m_selection)
+            m_selection->Release();
+        m_selection = selection;
+        if (m_selection)
+            m_selection->AddRef();
+        return S_OK;
+    }
+    IFACEMETHODIMP GetSelection(REFIID riid, void** ppv) override
+    {
+        *ppv = nullptr;
+        return m_selection ? m_selection->QueryInterface(riid, ppv) : E_FAIL;
+    }
+};
+
+enum class FactoryKind { Handler, DeleteHook, DeleteCommand };
+
+class Factory final : public IClassFactory
+{
+    FactoryKind m_kind;
+
+public:
+    constexpr explicit Factory(FactoryKind kind) : m_kind(kind) {}
 
     IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override
     {
@@ -634,13 +821,22 @@ public:
         *ppv = nullptr;
         if (outer)
             return CLASS_E_NOAGGREGATION;
-        if (m_deleteHook)
+        if (m_kind == FactoryKind::DeleteHook)
         {
             auto hook = new (std::nothrow) DeleteHook();
             if (!hook)
                 return E_OUTOFMEMORY;
             HRESULT hr = hook->QueryInterface(riid, ppv);
             hook->Release();
+            return hr;
+        }
+        if (m_kind == FactoryKind::DeleteCommand)
+        {
+            auto command = new (std::nothrow) DeleteCommand();
+            if (!command)
+                return E_OUTOFMEMORY;
+            HRESULT hr = command->QueryInterface(riid, ppv);
+            command->Release();
             return hr;
         }
         auto handler = new (std::nothrow) Handler();
@@ -657,8 +853,9 @@ public:
     }
 };
 
-static Factory g_handlerFactory(false);
-static Factory g_deleteHookFactory(true);
+static Factory g_handlerFactory(FactoryKind::Handler);
+static Factory g_deleteHookFactory(FactoryKind::DeleteHook);
+static Factory g_deleteCommandFactory(FactoryKind::DeleteCommand);
 
 BOOL APIENTRY DllMain(HINSTANCE module, DWORD reason, LPVOID)
 {
@@ -677,6 +874,8 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv)
         return g_handlerFactory.QueryInterface(riid, ppv);
     if (IsEqualCLSID(clsid, CLSID_NaxCopyDeleteHook))
         return g_deleteHookFactory.QueryInterface(riid, ppv);
+    if (IsEqualCLSID(clsid, CLSID_NaxCopyDeleteCommand))
+        return g_deleteCommandFactory.QueryInterface(riid, ppv);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 

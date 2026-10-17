@@ -61,9 +61,8 @@ public partial class App : Application
                 Queue.QueuePerDisk = Settings.QueuePerDisk;
                 Window = new MainWindow();
                 Window.ShowAndActivate();
-                var elevatedRequest = new CopyRequest(job.Sources, job.Destination, job.Mode);
                 var elevatedOptions = Settings.CreateOptions();
-                _ = Task.Run(() => Queue.Enqueue(elevatedRequest, elevatedOptions, ConflictPrompt.AskAsync));
+                _ = Task.Run(() => Queue.Enqueue(job, elevatedOptions, ConflictPrompt.AskAsync));
                 return;
             }
 
@@ -95,6 +94,21 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// Hand-offs accepted (acknowledged to Explorer, which then leaves the items alone) but not in the queue yet:
+    /// waiting in the delete batch, for the "delete with Nax-Copy" question, or for the access check. While any is
+    /// in flight the window must not close by itself and the process must not exit, or the work would be lost.
+    /// </summary>
+    private static int _handoffsInFlight;
+
+    public static bool HasPendingHandoffs => Volatile.Read(ref _handoffsInFlight) > 0;
+
+    private static void HandoffsDone(int count)
+    {
+        if (count > 0 && Interlocked.Add(ref _handoffsInFlight, -count) == 0)
+            Dispatcher.TryEnqueue(() => Window?.RecheckAutoClose());
+    }
+
     /// <summary>Pipe thread. Answers quickly: the Explorer handler waits for the acknowledgement.</summary>
     private bool OnHandoff(HandoffRequest request)
     {
@@ -103,19 +117,53 @@ public partial class App : Application
             if (request.Sources.Count == 0 || !request.Sources.All(IsDeletablePath)
                 || (request.Destination.Length > 0 && !IsDeletablePath(request.Destination)))
                 return false;
-            Dispatcher.TryEnqueue(() => CollectDelete(request));
+            return Accept(request.Confirm ? () => _ = ConfirmDeleteAsync(request) : (DispatcherQueueHandler)(() => CollectDelete(request)));
+        }
+        if (request.Sources.Count == 0)
+        {
+            Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
             return true;
         }
-        if (request.Sources.Count > 0 && (string.IsNullOrWhiteSpace(request.Destination) || !Path.IsPathFullyQualified(request.Destination)))
+        if (string.IsNullOrWhiteSpace(request.Destination) || !Path.IsPathFullyQualified(request.Destination))
             return false;
-        Dispatcher.TryEnqueue(() =>
+        return Accept(() => Enqueue(request, handoffs: 1));
+    }
+
+    /// <summary>Counts the hand-off as in flight and passes it to the UI thread; refuses it if that thread is gone (shutting down).</summary>
+    private static bool Accept(DispatcherQueueHandler work)
+    {
+        Interlocked.Increment(ref _handoffsInFlight);
+        if (Dispatcher.TryEnqueue(work))
+            return true;
+        Interlocked.Decrement(ref _handoffsInFlight);
+        return false;
+    }
+
+    /// <summary>"Delete with Nax-Copy" from the context menu: nobody has asked yet, so Nax-Copy does, like Explorer's Shift+Del.</summary>
+    private static async Task ConfirmDeleteAsync(HandoffRequest request)
+    {
+        var confirmed = false;
+        try
         {
-            if (request.Sources.Count == 0)
-                Window?.ShowAndActivate();
-            else
-                Enqueue(request);
-        });
-        return true;
+            Window?.ShowAndActivate();
+            await DialogGate.WaitAsync();
+            try
+            {
+                confirmed = Window is not null && await DeletePrompt.AskAsync(Window, request.Sources);
+            }
+            finally
+            {
+                DialogGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteCrashLog(ex);
+        }
+        if (confirmed)
+            Enqueue(request with { Confirm = false }, handoffs: 1);
+        else
+            HandoffsDone(1);
     }
 
     /// <summary>A full path that is not a drive's root folder.</summary>
@@ -123,19 +171,23 @@ public partial class App : Application
         Path.IsPathFullyQualified(path)
         && !string.Equals(Path.GetPathRoot(path)?.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
-    private static readonly Dictionary<(string Cleanup, string Parent), List<string>> PendingDeletes = [];
-    private static Microsoft.UI.Dispatching.DispatcherQueueTimer? _deleteBatchTimer;
+    private static readonly Dictionary<(string Cleanup, string Parent), (List<string> Sources, int Handoffs)> PendingDeletes = [];
+    private static DispatcherQueueTimer? _deleteBatchTimer;
+    private static readonly System.Diagnostics.Stopwatch _deleteBatchAge = new();
 
     /// <summary>
     /// UI thread. Explorer reports every folder of a delete on its own (one hand-off each, milliseconds apart); one job
-    /// per folder would be one card per folder. What arrives within 400 ms becomes one job per parent folder.
+    /// per folder would be one card per folder. What arrives within 400 ms of the previous one becomes one job per
+    /// parent folder; a batch waits at most 2 s, even while folders keep arriving.
     /// </summary>
     private static void CollectDelete(HandoffRequest request)
     {
         var key = (request.Destination, Path.GetDirectoryName(request.Sources[0].TrimEnd('\\')) ?? "");
-        if (!PendingDeletes.TryGetValue(key, out var sources))
-            PendingDeletes[key] = sources = [];
+        if (PendingDeletes.Count == 0)
+            _deleteBatchAge.Restart();
+        var (sources, handoffs) = PendingDeletes.TryGetValue(key, out var pending) ? pending : ([], 0);
         sources.AddRange(request.Sources.Where(source => !sources.Contains(source, StringComparer.OrdinalIgnoreCase)));
+        PendingDeletes[key] = (sources, handoffs + 1);
 
         if (_deleteBatchTimer is null)
         {
@@ -146,12 +198,15 @@ public partial class App : Application
             {
                 var batches = PendingDeletes.ToList();
                 PendingDeletes.Clear();
-                foreach (var ((cleanup, _), paths) in batches)
-                    Enqueue(new HandoffRequest(CopyMode.Delete, cleanup, paths));
+                foreach (var ((cleanup, _), (paths, count)) in batches)
+                    Enqueue(new HandoffRequest(CopyMode.Delete, cleanup, paths), handoffs: count);
             };
         }
-        _deleteBatchTimer.Stop();
-        _deleteBatchTimer.Start();
+        if (_deleteBatchAge.Elapsed < TimeSpan.FromSeconds(2) || !_deleteBatchTimer.IsRunning)
+        {
+            _deleteBatchTimer.Stop();
+            _deleteBatchTimer.Start();
+        }
     }
 
     /// <summary>True in the elevated instance (or when UAC is off and the user is an administrator).</summary>
@@ -159,31 +214,45 @@ public partial class App : Application
         new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
             .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
 
-    internal static void Enqueue(HandoffRequest request)
+    internal static void Enqueue(HandoffRequest request, int handoffs = 0) =>
+        Enqueue(new CopyRequest(request.Sources, request.Destination, request.Mode), isRetry: false, handoffs);
+
+    /// <param name="handoffs">Accepted hand-offs this job carries; they stop counting as in flight once it is queued.</param>
+    internal static void Enqueue(CopyRequest copyRequest, bool isRetry, int handoffs = 0)
     {
-        var copyRequest = new CopyRequest(request.Sources, request.Destination, request.Mode);
         var options = Settings.CreateOptions();
         var declined = LocalizationService.Get("ElevationDeclined"); // resources are read on the UI thread
         var failed = LocalizationService.Get("ElevationFailed");
         // Access checks and volume probing touch the devices; keep them off the UI thread.
         _ = Task.Run(() =>
         {
-            if (!IsElevated && FolderAccess.NeedsElevation(copyRequest))
+            try
             {
-                if (StartElevated(request, declined, failed) is { } failure)
+                if (!IsElevated && FolderAccess.NeedsElevation(copyRequest))
                 {
-                    Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
-                    Queue.AddElevationFailure(copyRequest, failure.Message, failure.Code);
+                    if (StartElevated(copyRequest, declined, failed) is { } failure)
+                    {
+                        Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
+                        Queue.AddElevationFailure(copyRequest, failure.Message, failure.Code);
+                    }
+                    return;
                 }
-                return;
+                Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
+                Queue.Enqueue(copyRequest, options, ConflictPrompt.AskAsync, isRetry);
             }
-            Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
-            Queue.Enqueue(copyRequest, options, ConflictPrompt.AskAsync);
+            catch (Exception ex)
+            {
+                WriteCrashLog(ex);
+            }
+            finally
+            {
+                HandoffsDone(handoffs); // queued (or shown as failed) now: the queue keeps the window open from here
+            }
         });
     }
 
     /// <summary>Starts an elevated Nax-Copy for this one job (UAC prompt). Null when it started, else why not.</summary>
-    private static (string Message, int Code)? StartElevated(HandoffRequest request, string declined, string failed)
+    private static (string Message, int Code)? StartElevated(CopyRequest request, string declined, string failed)
     {
         try
         {
@@ -217,7 +286,7 @@ public partial class App : Application
     private static async void ExitIfNothingArrives()
     {
         await Task.Delay(TimeSpan.FromSeconds(30));
-        if (Queue.Jobs.Count == 0 && Window is { IsShown: false })
+        if (Queue.Jobs.Count == 0 && !HasPendingHandoffs && Window is { IsShown: false })
             Current.Exit();
     }
 

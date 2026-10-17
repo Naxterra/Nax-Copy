@@ -23,6 +23,8 @@ public sealed unsafe partial class CopyJob
     private int* _cancelFlag;
     private bool _verify;
     private bool _verifyInParallel;
+    private DateTime _startedUtc;
+    private int _waitingForDevice;
 
     public CopyJob(CopyRequest request, CopyOptions? options = null)
     {
@@ -68,10 +70,12 @@ public sealed unsafe partial class CopyJob
     private CopyResult Run(CancellationToken cancellationToken)
     {
         _cancellation = cancellationToken;
+        _startedUtc = DateTime.UtcNow;
         Progress.Clock.Start();
         _cancelFlag = (int*)NativeMemory.AllocZeroed(sizeof(int));
         var cancelFlag = _cancelFlag;
-        using var registration = cancellationToken.Register(() =>
+        // Disposed in finally before the flag is freed: Dispose waits for a callback that is running right now.
+        var registration = cancellationToken.Register(() =>
         {
             *cancelFlag = 1;
             _running.Set(); // wake paused workers so they see the cancellation
@@ -95,9 +99,10 @@ public sealed unsafe partial class CopyJob
             Progress.TotalFiles = plan.Files.Count;
             Progress.TotalBytes = plan.TotalBytes;
 
-            if (Options.CheckFreeSpace && plan.TotalBytes > 0 && VolumeProbe.GetFreeBytes(ExistingAncestor(plan.Destination)) is { } free && free < plan.TotalBytes)
+            if (Options.CheckFreeSpace && plan.TotalBytes > 0 && VolumeProbe.GetFreeBytes(ExistingAncestor(plan.Destination)) is { } free
+                && free < plan.TotalBytes && SpaceNeeded(plan) is var needed && free < needed)
             {
-                AddFailure(new ItemFailure("", plan.Destination, new InsufficientSpaceException(plan.TotalBytes, free, plan.Destination).Message, 112));
+                AddFailure(new ItemFailure("", plan.Destination, new InsufficientSpaceException(needed, free, plan.Destination).Message, 112));
                 Progress.State = JobState.Failed;
                 return Result();
             }
@@ -163,11 +168,30 @@ public sealed unsafe partial class CopyJob
         {
             Progress.Clock.Stop();
             Progress.CurrentFile = null;
+            registration.Dispose();
             NativeMemory.Free(cancelFlag);
             _cancelFlag = null;
         }
 
         return Result();
+    }
+
+    /// <summary>
+    /// Space a copy really takes: a file that replaces an existing one only needs the difference (a re-copy of an
+    /// already copied folder needs almost nothing). Only computed when the plain total doesn't fit, since it reads
+    /// every target's size.
+    /// </summary>
+    private static long SpaceNeeded(CopyPlan plan)
+    {
+        long needed = 0;
+        foreach (var file in plan.Files)
+        {
+            if (file.Rename)
+                continue;
+            var existing = new FileInfo(file.Target);
+            needed += Math.Max(0, file.Size - (existing.Exists ? existing.Length : 0));
+        }
+        return needed;
     }
 
     private CopyResult Result() => new(
@@ -239,6 +263,7 @@ public sealed unsafe partial class CopyJob
         var target = file.Target;
         var overwrite = false;
         var attempt = 0;
+        var deviceRetries = 0;
 
         while (true)
         {
@@ -274,6 +299,13 @@ public sealed unsafe partial class CopyJob
 
             if (code is Win32.ErrorFileExists or Win32.ErrorAlreadyExists && !overwrite)
             {
+                // After a lost drive came back: a target created during this job is this job's own unfinished copy.
+                if (state.MaybePartial && !file.Rename && File.GetCreationTimeUtc(target) >= _startedUtc)
+                {
+                    ClearBlockingAttributes(target);
+                    overwrite = true;
+                    continue;
+                }
                 switch (ResolveConflict(file, target))
                 {
                     case ConflictAction.Skip:
@@ -295,6 +327,15 @@ public sealed unsafe partial class CopyJob
             if (code == Win32.ErrorRequestAborted && _cancellation.IsCancellationRequested)
                 return;
 
+            // An unplugged or not-ready drive: wait until it is back, then copy the file again from the start.
+            if (IsDeviceLost(code, file.Source, target) && deviceRetries++ < MaxDeviceRetries)
+            {
+                if (!WaitForDevices(file.Source, target))
+                    return; // cancelled while waiting
+                state.MaybePartial = true;
+                continue;
+            }
+
             if (code is Win32.ErrorSharingViolation or Win32.ErrorLockViolation && attempt++ < Options.Retries)
             {
                 Thread.Sleep(Options.RetryDelay);
@@ -303,6 +344,19 @@ public sealed unsafe partial class CopyJob
 
             Fail(file, target, new Win32Exception(code).Message, code, state);
             return;
+        }
+
+        if (!file.Rename && Plan!.Mode == CopyMode.Move && file.CreationUtc != default)
+        {
+            // Windows' own move between drives keeps the creation time; CopyFile2 gives the copy a new one.
+            try
+            {
+                File.SetCreationTimeUtc(target, file.CreationUtc);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // The data is what matters; a creation time that couldn't be set doesn't fail the file.
+            }
         }
 
         if (!file.Rename && _verify)
@@ -344,7 +398,84 @@ public sealed unsafe partial class CopyJob
         Complete(file, ItemOutcome.Copied, state);
     }
 
+    /// <summary>
+    /// Replacing an existing file goes through a temporary name next to it: if the copy fails half way, the original
+    /// is still there (CopyFile2 would have truncated it). The finished copy then replaces it in one rename.
+    /// </summary>
     private int CopyOnce(PlannedFile file, string target, bool overwrite, LargeCopyState state)
+    {
+        if (!overwrite)
+            return CopyOnceDirect(file, target, overwrite: false, state);
+        var staging = target + ".naxcopy-tmp";
+        var code = CopyOnceDirect(file, staging, overwrite: true, state);
+        if (code == 0 && !Win32.MoveFileEx(Win32.Extended(staging), Win32.Extended(target), Win32.MoveFileReplaceExisting))
+            code = Marshal.GetLastPInvokeError();
+        if (code != 0)
+        {
+            try
+            {
+                if (File.Exists(staging))
+                {
+                    File.SetAttributes(staging, FileAttributes.Normal);
+                    File.Delete(staging);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Left over; the next replace of this file overwrites it.
+            }
+        }
+        return code;
+    }
+
+    private const int MaxDeviceRetries = 20;
+
+    /// <summary>
+    /// The drive of the source or target is gone (unplugged USB disk, card reader, drive not ready). Codes such as
+    /// "path not found" count only when the drive's root is really missing, so an ordinary missing folder still fails.
+    /// </summary>
+    private static bool IsDeviceLost(int code, string source, string target)
+    {
+        if (code is 21 /* NOT_READY */ or 55 /* DEV_NOT_EXIST */ or 433 /* NO_SUCH_DEVICE */ or 1167 /* DEVICE_NOT_CONNECTED */
+            or 1005 /* UNRECOGNIZED_VOLUME */ or 1117 /* IO_DEVICE */ or 31 /* GEN_FAILURE */ or 15 /* INVALID_DRIVE */)
+            return true;
+        return code is Win32.ErrorFileNotFound or Win32.ErrorPathNotFound && (!RootReachable(source) || !RootReachable(target));
+    }
+
+    private static bool RootReachable(string path) => Path.GetPathRoot(path) is { Length: > 0 } root && Directory.Exists(root);
+
+    /// <summary>Waits (job shows "waiting for drive") until both drives answer again. False when cancelled.</summary>
+    private bool WaitForDevices(string source, string target)
+    {
+        var missing = !RootReachable(source) ? Path.GetPathRoot(source) : !RootReachable(target) ? Path.GetPathRoot(target) : null;
+        if (missing is null)
+        {
+            Thread.Sleep(1000); // the drive answers again already (or never stopped): one short pause before trying again
+            return !_cancellation.IsCancellationRequested;
+        }
+        Interlocked.Increment(ref _waitingForDevice);
+        Progress.WaitingFor = missing;
+        try
+        {
+            while (!_cancellation.IsCancellationRequested)
+            {
+                if (RootReachable(source) && RootReachable(target))
+                {
+                    Thread.Sleep(1000); // a drive that just reappeared is often not ready for writes yet
+                    return !_cancellation.IsCancellationRequested;
+                }
+                _cancellation.WaitHandle.WaitOne(1000);
+            }
+            return false;
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _waitingForDevice) == 0)
+                Progress.WaitingFor = null;
+        }
+    }
+
+    private int CopyOnceDirect(PlannedFile file, string target, bool overwrite, LargeCopyState state)
     {
         var parameters = new Win32.CopyFile2ExtendedParameters
         {
@@ -386,7 +517,9 @@ public sealed unsafe partial class CopyJob
         Progress.Verifying.Enter();
         try
         {
-            return FileVerifier.Matches(file.Source, target, _cancellation, _verifyInParallel, (bytes, isCopy) =>
+            // Reading both at once pays off for large files only; for a small file a second thread costs more than it saves.
+            var parallel = _verifyInParallel && file.Size >= _tuning.LargeFileThreshold;
+            return FileVerifier.Matches(file.Source, target, _cancellation, parallel, (bytes, isCopy) =>
             {
                 long delta;
                 lock (gate)
@@ -397,7 +530,7 @@ public sealed unsafe partial class CopyJob
                         sourceRead += bytes;
                     // Read at the same time, the check is as far as the slower of the two (a source on an SSD is
                     // through long before the copy on a hard disk); one after the other, both reads take their time.
-                    var now = _verifyInParallel ? 2 * Math.Min(sourceRead, targetRead) : sourceRead + targetRead;
+                    var now = parallel ? 2 * Math.Min(sourceRead, targetRead) : sourceRead + targetRead;
                     delta = now - read;
                     read = now;
                 }
@@ -431,6 +564,7 @@ public sealed unsafe partial class CopyJob
         public long Reported;
         public bool VerifyCounted;
         public bool Working; // inside Progress.Copying between the first and the last chunk of a large file
+        public bool MaybePartial; // a lost drive interrupted this file; an unfinished copy of it may be at the target
     }
 
     [UnmanagedCallersOnly]
@@ -585,6 +719,8 @@ public sealed unsafe partial class CopyJob
             {
                 if (Options.PreserveDirectoryTimestamps)
                     Directory.SetLastWriteTimeUtc(directory.Target, directory.LastWriteUtc);
+                if (plan.Mode == CopyMode.Move && directory.CreationUtc != default)
+                    Directory.SetCreationTimeUtc(directory.Target, directory.CreationUtc); // as Windows' own move between drives
                 if ((directory.Attributes & carried) != 0)
                     File.SetAttributes(directory.Target, File.GetAttributes(directory.Target) | (directory.Attributes & carried));
             }

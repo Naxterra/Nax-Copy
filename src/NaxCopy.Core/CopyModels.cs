@@ -13,7 +13,14 @@ public enum JobState { Pending, Planning, Running, Paused, Verifying, Completed,
 /// The target folder. For <see cref="CopyMode.Delete"/>: a folder to remove once it is empty afterwards (Explorer's
 /// half of a delete too big for the Recycle Bin), or empty.
 /// </param>
-public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destination, CopyMode Mode);
+public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destination, CopyMode Mode)
+{
+    /// <summary>
+    /// Delete only: folders to remove afterwards if they are empty, e.g. the parents of the items a retry deletes again
+    /// (a retry deletes exactly the items that failed, not whatever is in their folders by now).
+    /// </summary>
+    public IReadOnlyList<string> RemoveIfEmpty { get; init; } = [];
+}
 
 public sealed class CopyOptions
 {
@@ -36,6 +43,13 @@ public sealed class CopyOptions
     public bool PreserveDirectoryTimestamps { get; set; } = true;
 
     public bool CheckFreeSpace { get; set; } = true;
+
+    /// <summary>
+    /// Delete with a folder Explorer leaves behind (too big for the Recycle Bin): how long that folder may stay
+    /// unchanged while it still has content before it counts as left over. As long as Explorer keeps deleting in it,
+    /// Nax-Copy keeps waiting.
+    /// </summary>
+    public TimeSpan ExplorerIdleTimeout { get; set; } = TimeSpan.FromSeconds(15);
 }
 
 public sealed record ConflictInfo(string Source, string Target, long SourceSize, DateTime SourceModifiedUtc, long TargetSize, DateTime TargetModifiedUtc);

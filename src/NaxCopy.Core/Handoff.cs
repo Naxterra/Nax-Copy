@@ -8,6 +8,12 @@ namespace NaxCopy.Core;
 
 public sealed record HandoffRequest(CopyMode Mode, string Destination, IReadOnlyList<string> Sources)
 {
+    /// <summary>
+    /// Delete only: Nax-Copy asks before deleting. Set for "Delete with Nax-Copy" from the context menu (mode 3);
+    /// a delete from the copy hook comes after Explorer's own question and doesn't ask again (mode 2).
+    /// </summary>
+    public bool Confirm { get; init; }
+
     /// <summary>Sent by a second app instance started without files: the running one should show its window.</summary>
     public static HandoffRequest Activate { get; } = new(CopyMode.Copy, "", []);
 }
@@ -16,8 +22,10 @@ public sealed record HandoffRequest(CopyMode Mode, string Destination, IReadOnly
 /// The named-pipe protocol between the Explorer handler (shellext/handler) and Nax-Copy. One pipe per logon session.
 /// Frame: uint32 length, then magic, uint32 mode, destination, uint32 count, sources; strings are uint32 char count +
 /// UTF-16. The server answers one byte, 1 = accepted. Magic "NXC1" carries mode 0 copy or 1 move; "NXC2" carries mode
-/// 2 delete. Delete has its own magic because Nax-Copy 0.1.5 and older read every mode but 1 as a copy and must refuse it.
-/// A delete comes from the copy hook (Explorer's permanent delete); its destination is the folder to remove once empty, or "".
+/// 2 delete or 3 delete-after-asking. Delete has its own magic because Nax-Copy 0.1.5 and older read every mode but 1 as
+/// a copy and must refuse it. Mode 2 comes from the copy hook (Explorer's permanent delete, already confirmed); its
+/// destination is the folder to remove once empty, or "". Mode 3 comes from the "Delete with Nax-Copy" menu entry
+/// (files and folders, Nax-Copy asks first); versions before 0.1.12 refuse it.
 /// </summary>
 public static class HandoffProtocol
 {
@@ -38,7 +46,7 @@ public static class HandoffProtocol
         using var writer = new BinaryWriter(stream, Encoding.Unicode);
         writer.Write(0u); // length, patched below
         writer.Write(request.Mode == CopyMode.Delete ? MagicDelete : Magic);
-        writer.Write((uint)request.Mode);
+        writer.Write(request.Mode == CopyMode.Delete && request.Confirm ? 3u : (uint)request.Mode);
         WriteString(writer, request.Destination);
         writer.Write((uint)request.Sources.Count);
         foreach (var source in request.Sources)
@@ -68,11 +76,12 @@ public static class HandoffProtocol
         var magic = ReadUInt32(message);
         if (magic is not (Magic or MagicDelete))
             throw new InvalidDataException("Not a Nax-Copy hand-off message.");
-        var mode = (magic, ReadUInt32(message)) switch
+        var rawMode = ReadUInt32(message);
+        var mode = (magic, rawMode) switch
         {
             (Magic, 0) => CopyMode.Copy,
             (Magic, 1) => CopyMode.Move,
-            (MagicDelete, 2) => CopyMode.Delete,
+            (MagicDelete, 2 or 3) => CopyMode.Delete,
             var (_, other) => throw new InvalidDataException($"Hand-off mode {other} doesn't match the message type."),
         };
         var destination = ReadString(message);
@@ -80,7 +89,7 @@ public static class HandoffProtocol
         var sources = new List<string>(Math.Min(count, 100_000));
         for (var i = 0; i < count; i++)
             sources.Add(ReadString(message));
-        return new HandoffRequest(mode, destination, sources);
+        return new HandoffRequest(mode, destination, sources) { Confirm = rawMode == 3 };
     }
 
     /// <summary>Client side, as the Explorer handler does it; used for forwarding from a second instance and in tests.</summary>

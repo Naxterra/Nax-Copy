@@ -71,10 +71,12 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="SummaryText" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             <Button x:Name="ClearFinishedButton" x:Uid="ClearFinishedButton" Grid.Column="1" Content="Clear finished" Click="ClearFinished_Click" />
-            <Button x:Uid="SettingsButton" Grid.Column="2" Content="Settings" Click="Settings_Click" />
+            <Button x:Uid="HistoryButton" Grid.Column="2" Content="History" Click="History_Click" />
+            <Button x:Uid="SettingsButton" Grid.Column="3" Content="Settings" Click="Settings_Click" />
         </Grid>
     </Grid>
 </Window>
