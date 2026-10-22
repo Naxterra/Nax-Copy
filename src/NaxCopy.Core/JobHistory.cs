@@ -39,15 +39,17 @@ public static class JobHistory
 
     public static string FilePath { get; set; } = Path.Combine(SettingsStore.DataDirectory, "history.jsonl");
 
-    public static HistoryEntry FromJob(QueuedJob job)
+    /// <param name="describe">How a failure is worded in the list (the app passes its UI-language text); the English message otherwise.</param>
+    public static HistoryEntry FromJob(QueuedJob job, Func<ItemFailure, string>? describe = null)
     {
+        describe ??= static f => f.Message;
         var result = job.Result ?? throw new InvalidOperationException("The job hasn't finished.");
         return new HistoryEntry(
             DateTimeOffset.Now, job.Request.Mode, result.State, job.IsRetry, job.Request.Destination,
             [.. job.Request.Sources.Take(SourcesKept)], job.Request.Sources.Count,
             result.FilesCopied, result.FilesSkipped, result.Failures.Count, result.FilesVerified, result.BytesCopied,
             result.Elapsed.TotalSeconds,
-            [.. result.Failures.Take(FailuresKept).Select(static f => new HistoryFailure(f.Source.Length > 0 ? f.Source : f.Target, f.Message))]);
+            [.. result.Failures.Take(FailuresKept).Select(f => new HistoryFailure(f.Source.Length > 0 ? f.Source : f.Target, describe(f)))]);
     }
 
     public static void Append(HistoryEntry entry)

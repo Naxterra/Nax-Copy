@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.1.12',
+    [string]$Version = '0.1.13',
     [switch]$SkipTests
 )
 

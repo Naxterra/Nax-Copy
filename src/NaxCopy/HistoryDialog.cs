@@ -74,7 +74,7 @@ public static class HistoryDialog
         panel.Children.Add(new TextBlock { Text = string.Join(" · ", parts), TextWrapping = TextWrapping.Wrap, Style = Muted });
 
         foreach (var failure in entry.Failures.Take(FailuresShown))
-            panel.Children.Add(new TextBlock { Text = $"{failure.Source}: {failure.Message}", TextWrapping = TextWrapping.Wrap, Style = Muted });
+            panel.Children.Add(new TextBlock { Text = $"{failure.Message} ({failure.Source})", TextWrapping = TextWrapping.Wrap, Style = Muted });
         if (entry.Failed > FailuresShown)
             panel.Children.Add(new TextBlock { Text = L.Format("HistoryMoreFailures", N(entry.Failed - FailuresShown)), Style = Muted });
         return panel;

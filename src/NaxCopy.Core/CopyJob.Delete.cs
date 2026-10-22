@@ -70,7 +70,7 @@ public sealed unsafe partial class CopyJob
                 continue;
             var code = DeleteOnce(new DeleteEntry(Path.GetFullPath(folder), 0, FileAttributes.Directory));
             if (code is not (0 or Win32.ErrorFileNotFound or Win32.ErrorPathNotFound))
-                AddFailure(new ItemFailure(folder, "", new Win32Exception(code).Message, code));
+                AddFailure(new ItemFailure(folder, "", new Win32Exception(code).Message, code, Detail: ItemFailure.SystemText(code)));
         }
 
         // Recycle Bin items: once the content ($R…) is gone, its record ($I…) goes too, or it stays as an orphan.
@@ -80,7 +80,8 @@ public sealed unsafe partial class CopyJob
             {
                 var code = DeleteOnce(new DeleteEntry(record, 0, FileAttributes.Normal));
                 if (code is not (0 or Win32.ErrorFileNotFound))
-                    AddFailure(new ItemFailure(record, "", $"Could not remove the Recycle Bin record: {new Win32Exception(code).Message}", code));
+                    AddFailure(new ItemFailure(record, "", $"Could not remove the Recycle Bin record: {new Win32Exception(code).Message}", code,
+                        Kind: FailureKind.BinRecordLeft, Detail: ItemFailure.SystemText(code)));
             }
         }
     }
@@ -124,7 +125,7 @@ public sealed unsafe partial class CopyJob
             full = Path.GetFullPath(source);
             if (string.Equals(Path.GetPathRoot(full)?.TrimEnd('\\'), full.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
-                AddFailure(new ItemFailure(source, "", "A drive's root folder is never deleted.", Win32.ErrorAccessDenied));
+                AddFailure(new ItemFailure(source, "", "A drive's root folder is never deleted.", Win32.ErrorAccessDenied, Kind: FailureKind.DriveRoot));
                 return;
             }
             attributes = File.GetAttributes(full);
@@ -135,7 +136,7 @@ public sealed unsafe partial class CopyJob
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            AddFailure(new ItemFailure(source, "", ex.Message, ex.HResult & 0xFFFF));
+            AddFailure(new ItemFailure(source, "", ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
             return;
         }
 
@@ -176,7 +177,8 @@ public sealed unsafe partial class CopyJob
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AddFailure(new ItemFailure(folder, "", ex.Message, ex is UnauthorizedAccessException ? Win32.ErrorAccessDenied : ex.HResult & 0xFFFF));
+                AddFailure(new ItemFailure(folder, "", ex.Message, ex is UnauthorizedAccessException ? Win32.ErrorAccessDenied : ex.HResult & 0xFFFF,
+                    Detail: ex is UnauthorizedAccessException ? ItemFailure.SystemText(Win32.ErrorAccessDenied) : ItemFailure.SystemText(ex)));
             }
         }
     }
@@ -222,7 +224,7 @@ public sealed unsafe partial class CopyJob
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             // Anything unexpected fails this item only; a worker thread must never take the process down.
-                            _failures.Enqueue(new ItemFailure(list[index].Path, "", ex.Message, ex.HResult & 0xFFFF));
+                            _failures.Enqueue(new ItemFailure(list[index].Path, "", ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
                             Interlocked.Increment(ref Progress.FilesFailed);
                             Interlocked.Increment(ref Progress.FilesDone);
                         }
@@ -254,7 +256,7 @@ public sealed unsafe partial class CopyJob
         // A folder that kept an item which couldn't be deleted (or couldn't be read itself): that is the error already listed.
         if (code == Win32.ErrorDirNotEmpty && _failures.Any(f => IsInsideFolder(f.Source, entry.Path) || string.Equals(f.Source, entry.Path, StringComparison.OrdinalIgnoreCase)))
             return;
-        _failures.Enqueue(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code));
+        _failures.Enqueue(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code, Detail: ItemFailure.SystemText(code)));
         Interlocked.Increment(ref Progress.FilesFailed);
     }
 
@@ -313,7 +315,7 @@ public sealed unsafe partial class CopyJob
                 return;
             if (code != Win32.ErrorDirNotEmpty)
             {
-                AddFailure(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code));
+                AddFailure(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code, Detail: ItemFailure.SystemText(code)));
                 return;
             }
             int left;
@@ -333,7 +335,8 @@ public sealed unsafe partial class CopyJob
             }
             else if (lastChange.Elapsed >= Options.ExplorerIdleTimeout)
             {
-                AddFailure(new ItemFailure(entry.Path, "", $"The folder was left in place: it still contains {left:N0} item(s) that Explorer didn't delete.", Win32.ErrorDirNotEmpty));
+                AddFailure(new ItemFailure(entry.Path, "", $"The folder was left in place: it still contains {left:N0} item(s) that Explorer didn't delete.", Win32.ErrorDirNotEmpty,
+                    Kind: FailureKind.FolderLeftByExplorer, Detail: left.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 return;
             }
             Thread.Sleep(500);

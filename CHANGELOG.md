@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.13 (2026-10-22)
+
+- A file that another program still has open no longer counts as "needs administrator rights". Moving a PDF that the browser still held after its download showed a UAC prompt, and the job then ran as Administrator. Only a real "access denied" leads to UAC now.
+- When the original of a move is in use after its copy has been checked, Nax-Copy keeps trying to delete it for up to 15 seconds. Programs such as a browser finishing a download, a virus scan or Explorer's preview usually let go within that time. Before, it gave up after one second and reported an error, although the copy was complete.
+- The error list wraps every message in full instead of cutting it off after one line, and its text can be selected.
+- Errors are now worded in the language of the app, with Windows' own error text in the Windows language. Before, they came in English from .NET even in the German version. The same wording appears on the job card and in the history.
+
 ## 0.1.12 (2026-10-17)
 
 Fixes from an external code review (all reproduced or confirmed in the code, each with a smoke test now):

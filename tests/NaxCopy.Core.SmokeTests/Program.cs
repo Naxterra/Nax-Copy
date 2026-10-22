@@ -498,6 +498,32 @@ try
     JobHistory.Clear();
     Check(JobHistory.Load().Count == 0, "history: cleared");
 
+    // 2026-10-22: a PDF the browser still held was taken for "needs administrator rights" (UAC prompt), and the
+    // elevated move then failed to delete it after one second of retries.
+    var inUse = Path.Combine(root, "in-use.pdf");
+    File.WriteAllText(inUse, "downloaded a moment ago");
+    using (File.Open(inUse, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        Check(FolderAccess.CanDelete(inUse) && !FolderAccess.NeedsElevation(new CopyRequest([inUse], Path.Combine(root, "in-use-dst"), CopyMode.Move)),
+            "a file in use doesn't count as needing administrator rights");
+    }
+    var inUseDst = Path.Combine(otherRoot ?? root, "in-use-dst"); // another drive, as in the real case (C: to D:), so it is copy + verify + delete
+    var released = new CopyJob(new CopyRequest([inUse], inUseDst, CopyMode.Move), new CopyOptions { SourceInUseWait = TimeSpan.FromSeconds(10) });
+    var holder = File.Open(inUse, FileMode.Open, FileAccess.Read, FileShare.Read);
+    var releasedRun = released.RunAsync();
+    await Task.Delay(1500);
+    holder.Dispose();
+    result = await releasedRun;
+    Check(result.Failures.Count == 0 && !File.Exists(inUse) && File.Exists(Path.Combine(inUseDst, "in-use.pdf")),
+        $"move: an original that is let go after 1.5 s is deleted ({result.Failures.FirstOrDefault()?.Message})");
+    File.WriteAllText(inUse, "held the whole time");
+    using (File.Open(inUse, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        result = await new CopyJob(new CopyRequest([inUse], inUseDst + "2", CopyMode.Move), new CopyOptions { SourceInUseWait = TimeSpan.FromSeconds(1) }).RunAsync();
+    }
+    Check(result.Failures is [{ Kind: FailureKind.SourceNotDeleted, ErrorCode: 32 } held] && held.Detail == ItemFailure.SystemText(32) && File.Exists(inUse),
+        $"move: an original held the whole time is reported as such, in Windows' language ({result.Failures.FirstOrDefault()?.Detail})");
+
     // Review 2026-10-17: retry deleted a file that was created after the first attempt. Now: only what failed.
     var retryScope = Path.Combine(root, "delete-retry-scope");
     Directory.CreateDirectory(Path.Combine(retryScope, "inner"));

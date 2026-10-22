@@ -89,7 +89,7 @@ public static class CopyPlanner
             var isDirectory = info.Exists;
             if (!isDirectory && !File.Exists(source))
             {
-                plan.Problems.Add(new ItemFailure(source, "", "The source no longer exists.", 2));
+                plan.Problems.Add(new ItemFailure(source, "", "The source no longer exists.", 2, Kind: FailureKind.SourceGone));
                 continue;
             }
 
@@ -100,7 +100,7 @@ public static class CopyPlanner
 
             if (isDirectory && IsSameOrInside(destination, source))
             {
-                plan.Problems.Add(new ItemFailure(source, target, "A folder cannot be copied or moved into itself.", 0));
+                plan.Problems.Add(new ItemFailure(source, target, "A folder cannot be copied or moved into itself.", 0, Kind: FailureKind.IntoItself));
                 continue;
             }
 
@@ -117,7 +117,8 @@ public static class CopyPlanner
                 && info.LinkTarget is { } linkTarget && !(rename && !Directory.Exists(target)))
             {
                 plan.Problems.Add(new ItemFailure(source, target,
-                    $"{source} is a link to {linkTarget}. Links are only moved within one drive; nothing was copied or deleted.", 0));
+                    $"{source} is a link to {linkTarget}. Links are only moved within one drive; nothing was copied or deleted.", 0,
+                    Kind: FailureKind.LinkNotMoved, Detail: linkTarget));
                 continue;
             }
 
@@ -170,7 +171,7 @@ public static class CopyPlanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                plan.Problems.Add(new ItemFailure(source, target, ex.Message, ex.HResult & 0xFFFF));
+                plan.Problems.Add(new ItemFailure(source, target, ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
                 continue;
             }
 

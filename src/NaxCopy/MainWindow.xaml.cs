@@ -170,7 +170,7 @@ public sealed partial class MainWindow : Window
         {
             if (_recorded.Add(job.Id))
             {
-                var entry = JobHistory.FromJob(job);
+                var entry = JobHistory.FromJob(job, FailureText.Of);
                 _ = Task.Run(() => JobHistory.Append(entry));
             }
             _ = AutoCloseWhenDoneAsync();
@@ -347,8 +347,22 @@ public sealed partial class MainWindow : Window
     {
         var job = Row(sender).Job;
         var failures = job.Result?.Failures ?? [];
-        var lines = failures.Select(static f => $"{f.Message}{Environment.NewLine}    {(f.Source.Length > 0 ? f.Source : f.Target)}").ToList();
-        var content = new ListView { ItemsSource = lines, SelectionMode = ListViewSelectionMode.None, MaxHeight = 420 };
+        // Every message wraps in full; a list of single lines cut "The process cannot access the" off mid-sentence (2026-10-22).
+        var list = new StackPanel { Spacing = 12, MaxWidth = 520 };
+        foreach (var failure in failures)
+        {
+            var item = new StackPanel { Spacing = 2 };
+            item.Children.Add(new TextBlock { Text = FailureText.Of(failure), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            item.Children.Add(new TextBlock
+            {
+                Text = failure.Source.Length > 0 ? failure.Source : failure.Target,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextSelectionEnabled = true,
+                Style = (Style)Application.Current.Resources["MutedTextStyle"],
+            });
+            list.Children.Add(item);
+        }
+        var content = new ScrollViewer { Content = list, MaxHeight = 420, Padding = new Thickness(0, 0, 12, 0) };
         await App.DialogGate.WaitAsync();
         try
         {
@@ -362,7 +376,7 @@ public sealed partial class MainWindow : Window
             if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary)
             {
                 var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                package.SetText(string.Join(Environment.NewLine, failures.Select(static f => $"{f.Source}\t{f.Target}\t{f.Message}")));
+                package.SetText(string.Join(Environment.NewLine, failures.Select(static f => $"{f.Source}\t{f.Target}\t{FailureText.Of(f)}")));
                 Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
             }
         }

@@ -1,4 +1,4 @@
-# Single source for src/NaxCopy/Strings/{en-US,de-DE}/Resources.resw — both languages always get the same keys.
+# Single source for src/NaxCopy/Strings/{en-US,de-DE}/Resources.resw; both languages always get the same keys.
 # Run: python tools/strings.py   (then rebuild)
 # Keys with a "." are x:Uid properties (XAML); the rest are read in code via LocalizationService.
 # Keys ending in "One" are the singular of the key without it (LocalizationService.Plural).
@@ -65,6 +65,17 @@ S = {
     "DeleteConfirmButton": ("Delete permanently", "Endgültig löschen"),
     "DialogCancel": ("Cancel", "Abbrechen"),
     "DialogClose": ("Close", "Schließen"),
+    "FailSourceNotDeleted": ("Copied and checked, but the original could not be deleted: {0}", "Kopiert und geprüft, aber das Original konnte nicht gelöscht werden: {0}"),
+    "FailVerifyMismatch": ("The check failed because the copy differs from the original. The original was kept.", "Die Prüfung ist fehlgeschlagen, weil die Kopie vom Original abweicht. Das Original wurde behalten."),
+    "FailVerifyError": ("The copy could not be checked, so the original was kept: {0}", "Die Kopie konnte nicht geprüft werden, deshalb wurde das Original behalten: {0}"),
+    "FailLinkNotMoved": ("This is a link to {0}. Links are only moved within one drive, so nothing was copied or deleted.", "Das ist eine Verknüpfung auf {0}. Verknüpfungen werden nur innerhalb eines Laufwerks verschoben, deshalb wurde nichts kopiert oder gelöscht."),
+    "FailIntoItself": ("A folder cannot be copied or moved into itself.", "Ein Ordner kann nicht in sich selbst kopiert oder verschoben werden."),
+    "FailSourceGone": ("The original no longer exists.", "Das Original ist nicht mehr vorhanden."),
+    "FailFolderReplacesFile": ("A folder cannot replace an existing file.", "Ein Ordner kann keine vorhandene Datei ersetzen."),
+    "FailFolderLeft": ("The folder was left in place because it still contains {0} items that Explorer didn't delete.", "Der Ordner wurde nicht entfernt, weil er noch {0} Elemente enthält, die der Explorer nicht gelöscht hat."),
+    "FailBinRecord": ("The Recycle Bin entry could not be removed: {0}", "Der Papierkorb-Eintrag konnte nicht entfernt werden: {0}"),
+    "FailDriveRoot": ("A drive's root folder is never deleted.", "Der Stammordner eines Laufwerks wird nie gelöscht."),
+    "FailNoSpace": ("There is not enough free space: {0} are needed, but only {1} are free.", "Es ist nicht genug Platz frei: {0} werden gebraucht, aber nur {1} sind frei."),
     "HistoryTitle": ("History", "Verlauf"),
     "HistoryEmpty": ("No finished jobs yet.", "Noch keine erledigten Aufträge."),
     "HistoryClear": ("Clear history", "Verlauf leeren"),
@@ -83,8 +94,8 @@ S = {
     "DoneDeleteTime": ("{0} freed in {1} ({2} items/s)", "{0} freigegeben in {1} ({2} Elemente/s)"),
 
     # ---- window (code)
-    "EmptyIntegrationOn": ("Copy, cut, paste, drag and permanently delete (Shift+Del) in Explorer as usual — Nax-Copy takes over and the job shows up here. Moves within one drive and deleting to the Recycle Bin stay with Explorer, because they are instant.",
-                           "Kopieren, Ausschneiden, Einfügen, Ziehen und endgültig Löschen (Umschalt+Entf) im Explorer wie gewohnt — Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks und Löschen in den Papierkorb bleiben beim Explorer, weil sie sofort gehen."),
+    "EmptyIntegrationOn": ("Copy, cut, paste, drag and permanently delete (Shift+Del) in Explorer as usual. Nax-Copy takes over, and the job shows up here. Moves within one drive and deleting to the Recycle Bin stay with Explorer, because they are instant.",
+                           "Kopieren, Ausschneiden, Einfügen, Ziehen und endgültig Löschen (Umschalt+Entf) im Explorer wie gewohnt. Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks und Löschen in den Papierkorb bleiben beim Explorer, weil sie sofort gehen."),
     "EmptyIntegrationOff": ("The Explorer takeover is switched off in Settings, so Explorer copies as usual.",
                             "Die Übernahme im Explorer ist in den Einstellungen ausgeschaltet; der Explorer kopiert wie gewohnt."),
     "EmptyNoIntegration": ("The Explorer integration is not installed. Reinstall Nax-Copy to have it take over copy and paste.",
@@ -101,8 +112,8 @@ S = {
     "CloseRunningKeep": ("Keep running", "Weiterlaufen lassen"),
     "ErrorsTitle": ("{0} errors", "{0} Fehler"),
     "ErrorsTitleOne": ("{0} error", "{0} Fehler"),
-    "ElevationDeclined": ("Needs administrator rights, which were not granted. Nothing was copied — “Retry failed” asks again.",
-                          "Braucht Administratorrechte, die nicht erteilt wurden. Es wurde nichts kopiert — „Fehlgeschlagene wiederholen“ fragt erneut."),
+    "ElevationDeclined": ("Needs administrator rights, which were not granted. Retry“Retry failed” asks again.",
+                          "Braucht Administratorrechte, die nicht erteilt wurden. Fehlgeschlagene„Fehlgeschlagene wiederholen“ fragt erneut."),
     "ElevationFailed": ("Needs administrator rights, but the elevated Nax-Copy could not be started: {0}",
                         "Braucht Administratorrechte, aber Nax-Copy konnte nicht mit Administratorrechten gestartet werden: {0}"),
     "TitleElevated": ("Nax-Copy (Administrator)", "Nax-Copy (Administrator)"),

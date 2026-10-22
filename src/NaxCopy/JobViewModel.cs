@@ -102,7 +102,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
                 parts.Add(L.Format("DoneTime", ByteFormat.Format(result.BytesCopied), Duration(result.Elapsed), ByteFormat.Format(result.BytesPerSecond)));
             }
             if (result.Failures.Count > 0 && result.State != JobState.Completed)
-                parts.Add(result.Failures[0].Message);
+                parts.Add(FailureText.Of(result.Failures[0]));
             Detail = string.Join(" · ", parts);
         }
         else if (Job.IsWaiting)

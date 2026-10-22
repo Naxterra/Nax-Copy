@@ -35,15 +35,26 @@
   <data name="DoneSkipped" xml:space="preserve"><value>{0} skipped</value></data>
   <data name="DoneTime" xml:space="preserve"><value>{0} in {1} ({2}/s)</value></data>
   <data name="DoneVerified" xml:space="preserve"><value>{0} verified</value></data>
-  <data name="ElevationDeclined" xml:space="preserve"><value>Needs administrator rights, which were not granted. Nothing was copied — “Retry failed” asks again.</value></data>
+  <data name="ElevationDeclined" xml:space="preserve"><value>Needs administrator rights, which were not granted. Retry“Retry failed” asks again.</value></data>
   <data name="ElevationFailed" xml:space="preserve"><value>Needs administrator rights, but the elevated Nax-Copy could not be started: {0}</value></data>
   <data name="EmptyIntegrationOff" xml:space="preserve"><value>The Explorer takeover is switched off in Settings, so Explorer copies as usual.</value></data>
-  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Copy, cut, paste, drag and permanently delete (Shift+Del) in Explorer as usual — Nax-Copy takes over and the job shows up here. Moves within one drive and deleting to the Recycle Bin stay with Explorer, because they are instant.</value></data>
+  <data name="EmptyIntegrationOn" xml:space="preserve"><value>Copy, cut, paste, drag and permanently delete (Shift+Del) in Explorer as usual. Nax-Copy takes over, and the job shows up here. Moves within one drive and deleting to the Recycle Bin stay with Explorer, because they are instant.</value></data>
   <data name="EmptyNoIntegration" xml:space="preserve"><value>The Explorer integration is not installed. Reinstall Nax-Copy to have it take over copy and paste.</value></data>
   <data name="EmptyTitle.Text" xml:space="preserve"><value>No jobs</value></data>
   <data name="ErrorsCopy" xml:space="preserve"><value>Copy list</value></data>
   <data name="ErrorsTitle" xml:space="preserve"><value>{0} errors</value></data>
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} error</value></data>
+  <data name="FailBinRecord" xml:space="preserve"><value>The Recycle Bin entry could not be removed: {0}</value></data>
+  <data name="FailDriveRoot" xml:space="preserve"><value>A drive's root folder is never deleted.</value></data>
+  <data name="FailFolderLeft" xml:space="preserve"><value>The folder was left in place because it still contains {0} items that Explorer didn't delete.</value></data>
+  <data name="FailFolderReplacesFile" xml:space="preserve"><value>A folder cannot replace an existing file.</value></data>
+  <data name="FailIntoItself" xml:space="preserve"><value>A folder cannot be copied or moved into itself.</value></data>
+  <data name="FailLinkNotMoved" xml:space="preserve"><value>This is a link to {0}. Links are only moved within one drive, so nothing was copied or deleted.</value></data>
+  <data name="FailNoSpace" xml:space="preserve"><value>There is not enough free space: {0} are needed, but only {1} are free.</value></data>
+  <data name="FailSourceGone" xml:space="preserve"><value>The original no longer exists.</value></data>
+  <data name="FailSourceNotDeleted" xml:space="preserve"><value>Copied and checked, but the original could not be deleted: {0}</value></data>
+  <data name="FailVerifyError" xml:space="preserve"><value>The copy could not be checked, so the original was kept: {0}</value></data>
+  <data name="FailVerifyMismatch" xml:space="preserve"><value>The check failed because the copy differs from the original. The original was kept.</value></data>
   <data name="FromRecycleBin" xml:space="preserve"><value>the Recycle Bin ({0})</value></data>
   <data name="HistoryButton.Content" xml:space="preserve"><value>History</value></data>
   <data name="HistoryClear" xml:space="preserve"><value>Clear history</value></data>

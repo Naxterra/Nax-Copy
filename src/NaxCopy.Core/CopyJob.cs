@@ -102,7 +102,8 @@ public sealed unsafe partial class CopyJob
             if (Options.CheckFreeSpace && plan.TotalBytes > 0 && VolumeProbe.GetFreeBytes(ExistingAncestor(plan.Destination)) is { } free
                 && free < plan.TotalBytes && SpaceNeeded(plan) is var needed && free < needed)
             {
-                AddFailure(new ItemFailure("", plan.Destination, new InsufficientSpaceException(needed, free, plan.Destination).Message, 112));
+                AddFailure(new ItemFailure("", plan.Destination, new InsufficientSpaceException(needed, free, plan.Destination).Message, 112,
+                    Kind: FailureKind.NoSpace, Detail: $"{needed}|{free}"));
                 Progress.State = JobState.Failed;
                 return Result();
             }
@@ -161,7 +162,7 @@ public sealed unsafe partial class CopyJob
         }
         catch (Exception ex)
         {
-            AddFailure(new ItemFailure("", Plan?.Destination ?? "", ex.Message, ex.HResult));
+            AddFailure(new ItemFailure("", Plan?.Destination ?? "", ex.Message, ex.HResult, Detail: ItemFailure.SystemText(ex)));
             Progress.State = JobState.Failed;
         }
         finally
@@ -192,6 +193,34 @@ public sealed unsafe partial class CopyJob
             needed += Math.Max(0, file.Size - (existing.Exists ? existing.Length : 0));
         }
         return needed;
+    }
+
+    /// <summary>
+    /// Deletes a move's original once its copy is verified. An original that another program has open (a browser
+    /// finishing a download, a virus scan, Explorer's preview) is tried again for up to
+    /// <see cref="CopyOptions.SourceInUseWait"/>. Null when deleted, else the last error.
+    /// </summary>
+    private Exception? DeleteSource(string source)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        var pause = TimeSpan.FromMilliseconds(250);
+        while (true)
+        {
+            try
+            {
+                ClearBlockingAttributes(source);
+                File.Delete(source);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                var code = ex.HResult & 0xFFFF;
+                if (code is not (Win32.ErrorSharingViolation or Win32.ErrorLockViolation) || waited.Elapsed + pause > Options.SourceInUseWait
+                    || _cancellation.WaitHandle.WaitOne(pause))
+                    return ex;
+                pause = TimeSpan.FromMilliseconds(Math.Min(pause.TotalMilliseconds * 2, 2000));
+            }
+        }
     }
 
     private CopyResult Result() => new(
@@ -315,7 +344,7 @@ public sealed unsafe partial class CopyJob
                         target = PathNames.Unique(target);
                         continue;
                     case ConflictAction.Overwrite when file.IsDirectory:
-                        Fail(file, target, "A folder cannot replace an existing file.", code, state);
+                        Fail(file, target, "A folder cannot replace an existing file.", code, state, kind: FailureKind.FolderReplacesFile);
                         return;
                     case ConflictAction.Overwrite:
                         ClearBlockingAttributes(target);
@@ -365,7 +394,7 @@ public sealed unsafe partial class CopyJob
             {
                 if (!Verify(file, target, state))
                 {
-                    Fail(file, target, "Verification failed: the copy differs from the source.", 0, state, verification: true);
+                    Fail(file, target, "Verification failed: the copy differs from the source.", 0, state, verification: true, kind: FailureKind.VerifyMismatch);
                     return;
                 }
                 Interlocked.Increment(ref Progress.FilesVerified);
@@ -376,23 +405,17 @@ public sealed unsafe partial class CopyJob
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Fail(file, target, "Verification failed: " + ex.Message, ex.HResult & 0xFFFF, state, verification: true);
+                Fail(file, target, "Verification failed: " + ex.Message, ex.HResult & 0xFFFF, state, verification: true,
+                    kind: FailureKind.VerifyError, detail: ItemFailure.SystemText(ex));
                 return;
             }
         }
 
-        if (!file.Rename && Plan!.Mode == CopyMode.Move)
+        if (!file.Rename && Plan!.Mode == CopyMode.Move && DeleteSource(file.Source) is { } deleteError)
         {
-            try
-            {
-                ClearBlockingAttributes(file.Source);
-                File.Delete(file.Source);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Fail(file, target, "Copied, but the source could not be deleted: " + ex.Message, ex.HResult & 0xFFFF, state);
-                return;
-            }
+            Fail(file, target, "Copied, but the source could not be deleted: " + deleteError.Message, deleteError.HResult & 0xFFFF, state,
+                kind: FailureKind.SourceNotDeleted, detail: ItemFailure.SystemText(deleteError));
+            return;
         }
 
         Complete(file, ItemOutcome.Copied, state);
@@ -666,12 +689,13 @@ public sealed unsafe partial class CopyJob
         Interlocked.Increment(ref Progress.FilesDone);
     }
 
-    private void Fail(PlannedFile file, string target, string message, int code, LargeCopyState? state, bool verification = false)
+    private void Fail(PlannedFile file, string target, string message, int code, LargeCopyState? state, bool verification = false,
+        FailureKind kind = FailureKind.Error, string? detail = null)
     {
         Interlocked.Add(ref Progress.BytesDone, (file.Rename ? 0 : file.Size) - (state?.Reported ?? 0));
         SettleVerify(file, state);
         Interlocked.Increment(ref Progress.FilesDone);
-        _failures.Enqueue(new ItemFailure(file.Source, target, message, code, verification));
+        _failures.Enqueue(new ItemFailure(file.Source, target, message, code, verification, kind, detail ?? (kind == FailureKind.Error ? message : null)));
         Interlocked.Increment(ref Progress.FilesFailed);
     }
 
@@ -703,7 +727,7 @@ public sealed unsafe partial class CopyJob
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AddFailure(new ItemFailure(directory.Source, directory.Target, ex.Message, ex.HResult & 0xFFFF));
+                AddFailure(new ItemFailure(directory.Source, directory.Target, ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
             }
         }
     }

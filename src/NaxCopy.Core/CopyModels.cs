@@ -50,6 +50,12 @@ public sealed class CopyOptions
     /// Nax-Copy keeps waiting.
     /// </summary>
     public TimeSpan ExplorerIdleTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Move: how long Nax-Copy keeps trying to delete an original that another program has open, once its copy is
+    /// verified. A file just downloaded or shown in Explorer's preview is usually let go within seconds (2026-10-22).
+    /// </summary>
+    public TimeSpan SourceInUseWait { get; set; } = TimeSpan.FromSeconds(15);
 }
 
 public sealed record ConflictInfo(string Source, string Target, long SourceSize, DateTime SourceModifiedUtc, long TargetSize, DateTime TargetModifiedUtc);
@@ -58,7 +64,43 @@ public sealed record ConflictResolution(ConflictAction Action, bool ApplyToAll);
 
 public enum ItemOutcome { Copied, Moved, Skipped, Failed, VerifyFailed }
 
-public sealed record ItemFailure(string Source, string Target, string Message, int ErrorCode, bool IsVerification = false);
+/// <summary>What went wrong, so the app can say it in the UI language; <see cref="ItemFailure.Message"/> stays English (CLI, logs).</summary>
+public enum FailureKind
+{
+    /// <summary>A plain error; <see cref="ItemFailure.Detail"/> is Windows' own text for it (in the Windows language).</summary>
+    Error,
+    SourceNotDeleted,
+    VerifyMismatch,
+    VerifyError,
+    LinkNotMoved,
+    IntoItself,
+    SourceGone,
+    FolderReplacesFile,
+    FolderLeftByExplorer,
+    BinRecordLeft,
+    DriveRoot,
+    NoSpace,
+}
+
+/// <param name="Message">English, complete (for the CLI, logs and the history).</param>
+/// <param name="Detail">
+/// The variable part for the UI: Windows' error text (localized by Windows) for <see cref="FailureKind.Error"/>,
+/// <see cref="FailureKind.SourceNotDeleted"/>, <see cref="FailureKind.VerifyError"/> and
+/// <see cref="FailureKind.BinRecordLeft"/>; the link target for <see cref="FailureKind.LinkNotMoved"/>; the number of
+/// items left for <see cref="FailureKind.FolderLeftByExplorer"/>; "needed|free" in bytes for <see cref="FailureKind.NoSpace"/>.
+/// </param>
+public sealed record ItemFailure(string Source, string Target, string Message, int ErrorCode, bool IsVerification = false,
+    FailureKind Kind = FailureKind.Error, string? Detail = null)
+{
+    /// <summary>
+    /// Windows' own text for an exception that carries a Win32 error, in the Windows language (.NET's own exception
+    /// texts are always English); otherwise the exception's message.
+    /// </summary>
+    public static string SystemText(Exception exception) =>
+        ((exception.HResult >> 16) & 0x1FFF) == 7 ? SystemText(exception.HResult & 0xFFFF) : exception.Message;
+
+    public static string SystemText(int win32Code) => new System.ComponentModel.Win32Exception(win32Code).Message;
+}
 
 public sealed record CopyResult(
     JobState State,

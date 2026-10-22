@@ -30,8 +30,15 @@ public static class FolderAccess
         }
 
         using SafeFileHandle handle = Win32.CreateFile(Win32.Extended(current), rights, ShareAll, 0, OpenExisting, BackupSemantics, 0);
-        return !handle.IsInvalid;
+        return !handle.IsInvalid || !IsAccessDenied();
     }
+
+    /// <summary>
+    /// Only "access denied" means administrator rights would help. A file that another program has open answers
+    /// "sharing violation"; counting that as "needs admin" put a UAC prompt in front of a move of a PDF that the browser
+    /// still held (2026-10-22), and the elevated copy then failed on the same lock.
+    /// </summary>
+    private static bool IsAccessDenied() => System.Runtime.InteropServices.Marshal.GetLastPInvokeError() == 5;
 
     /// <summary>Whether a file or folder may be deleted (what a move does to its originals).</summary>
     public static bool CanDelete(string path)
@@ -39,7 +46,7 @@ public static class FolderAccess
         const uint delete = 0x00010000;
         const uint openReparsePoint = 0x00200000;
         using SafeFileHandle handle = Win32.CreateFile(Win32.Extended(Path.GetFullPath(path)), delete, ShareAll, 0, OpenExisting, BackupSemantics | openReparsePoint, 0);
-        return !handle.IsInvalid;
+        return !handle.IsInvalid || !IsAccessDenied();
     }
 
     /// <summary>
