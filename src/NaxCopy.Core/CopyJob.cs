@@ -23,8 +23,11 @@ public sealed unsafe partial class CopyJob
     private int* _cancelFlag;
     private bool _verify;
     private bool _verifyInParallel;
-    private DateTime _startedUtc;
     private int _waitingForDevice;
+    private readonly ConcurrentDictionary<string, byte> _createdTargets = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Targets this job put in place itself (complete copies); a retry may replace exactly these without asking.</summary>
+    public IReadOnlySet<string> CreatedTargets => _createdTargets.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public CopyJob(CopyRequest request, CopyOptions? options = null)
     {
@@ -70,7 +73,6 @@ public sealed unsafe partial class CopyJob
     private CopyResult Run(CancellationToken cancellationToken)
     {
         _cancellation = cancellationToken;
-        _startedUtc = DateTime.UtcNow;
         Progress.Clock.Start();
         _cancelFlag = (int*)NativeMemory.AllocZeroed(sizeof(int));
         var cancelFlag = _cancelFlag;
@@ -293,6 +295,7 @@ public sealed unsafe partial class CopyJob
         var overwrite = false;
         var attempt = 0;
         var deviceRetries = 0;
+        var leftPartial = false; // a direct copy (small file, no conflict) was cut off by a lost drive
 
         while (true)
         {
@@ -324,12 +327,25 @@ public sealed unsafe partial class CopyJob
                 }
             }
             if (code == 0)
+            {
+                if (!file.Rename)
+                    _createdTargets.TryAdd(target, 0);
                 break;
+            }
 
             if (code is Win32.ErrorFileExists or Win32.ErrorAlreadyExists && !overwrite)
             {
-                // After a lost drive came back: a target created during this job is this job's own unfinished copy.
-                if (state.MaybePartial && !file.Rename && File.GetCreationTimeUtc(target) >= _startedUtc)
+                // The "existing target" may be the source itself under another path (a SUBST letter, a junction).
+                // Replacing it would copy the file onto itself, and a move would then delete the only copy.
+                if (FileIdentity.Same(file.Source, target))
+                {
+                    Fail(file, target, "Source and target are the same file; nothing was changed.", code, state, kind: FailureKind.SameFile);
+                    return;
+                }
+                // A retry replaces what its own earlier attempt created; anything else may be the user's file. That
+                // includes the partial file of a direct copy cut off by a lost drive: the copy started with "fail if
+                // it exists", so the target wasn't there before, and it can't remove its output from a vanished drive.
+                if (!file.Rename && (leftPartial || Options.ReplaceableTargets?.Contains(target) == true))
                 {
                     ClearBlockingAttributes(target);
                     overwrite = true;
@@ -359,9 +375,10 @@ public sealed unsafe partial class CopyJob
             // An unplugged or not-ready drive: wait until it is back, then copy the file again from the start.
             if (IsDeviceLost(code, file.Source, target) && deviceRetries++ < MaxDeviceRetries)
             {
+                // A staged copy left at most a temporary file; a direct one may have left a partial target.
+                leftPartial |= !file.Rename && !overwrite && file.Size < _tuning.LargeFileThreshold;
                 if (!WaitForDevices(file.Source, target))
                     return; // cancelled while waiting
-                state.MaybePartial = true;
                 continue;
             }
 
@@ -411,6 +428,13 @@ public sealed unsafe partial class CopyJob
             }
         }
 
+        if (!file.Rename && Plan!.Mode == CopyMode.Move && FileIdentity.Same(file.Source, target))
+        {
+            // Last guard before deleting an original: never when "the copy" is the original itself.
+            Fail(file, target, "Source and target are the same file; nothing was deleted.", 0, state, kind: FailureKind.SameFile);
+            return;
+        }
+
         if (!file.Rename && Plan!.Mode == CopyMode.Move && DeleteSource(file.Source) is { } deleteError)
         {
             Fail(file, target, "Copied, but the source could not be deleted: " + deleteError.Message, deleteError.HResult & 0xFFFF, state,
@@ -422,33 +446,109 @@ public sealed unsafe partial class CopyJob
     }
 
     /// <summary>
-    /// Replacing an existing file goes through a temporary name next to it: if the copy fails half way, the original
-    /// is still there (CopyFile2 would have truncated it). The finished copy then replaces it in one rename.
+    /// A large file, and every file that replaces an existing one, is written under a unique temporary name next to the
+    /// target and renamed to the target name only once it is complete. A copy that is killed, crashes or loses power
+    /// half way therefore leaves no damaged large file under the real name (CopyFile2 sets the full length first, so
+    /// such a file looked complete and newer), and a replaced original stays until the new copy is whole.
+    /// Small files without a conflict are copied directly: the extra rename cost 60% of the small-file rate
+    /// (4,400 → 1,780 files/s, measured 2026-10-27), and a small file takes about a millisecond, so a crash can leave
+    /// at most one incomplete small file per worker.
     /// </summary>
     private int CopyOnce(PlannedFile file, string target, bool overwrite, LargeCopyState state)
     {
-        if (!overwrite)
+        if (!overwrite && file.Size < _tuning.LargeFileThreshold)
             return CopyOnceDirect(file, target, overwrite: false, state);
-        var staging = target + ".naxcopy-tmp";
-        var code = CopyOnceDirect(file, staging, overwrite: true, state);
-        if (code == 0 && !Win32.MoveFileEx(Win32.Extended(staging), Win32.Extended(target), Win32.MoveFileReplaceExisting))
+        var extendedTarget = Win32.Extended(target);
+        if (!overwrite && Path.Exists(extendedTarget))
+            return Win32.ErrorFileExists; // before copying anything; the rename below catches a target that appears meanwhile
+        if (file.Size >= _tuning.LargeFileThreshold)
+            RemoveStaleStaging(target);
+        var staging = StagingName(target);
+        var code = CopyOnceDirect(file, staging, overwrite: false, state);
+        if (code == 0 && !Win32.MoveFileEx(Win32.Extended(staging), extendedTarget, overwrite ? Win32.MoveFileReplaceExisting : 0))
             code = Marshal.GetLastPInvokeError();
         if (code != 0)
+            DeleteQuietly(staging);
+        return code;
+    }
+
+    private const string StagingMarker = ".naxcopy-";
+    private const int MaxNameLength = 255;
+    private const int StagingSuffixLength = 21; // ".naxcopy-1a2b3c4d.tmp"
+
+    /// <summary>
+    /// "name.ext.naxcopy-1a2b3c4d.tmp": unique per attempt, so it never meets a user's file or another worker's. A name
+    /// too long for the suffix (more than 234 characters) gets the short form ".naxcopy-1a2b3c4d.tmp" in the same folder,
+    /// because a name part may have at most 255 characters and the copy would otherwise fail although its target is valid.
+    /// </summary>
+    private static string StagingName(string target)
+    {
+        var suffix = $"{StagingMarker}{Random.Shared.Next():x8}.tmp";
+        return Path.GetFileName(target).Length + StagingSuffixLength <= MaxNameLength
+            ? target + suffix
+            : Path.Join(Path.GetDirectoryName(target), suffix);
+    }
+
+    /// <summary>
+    /// Temporary files of this target left by a copy that was killed earlier (checked for large files only, where they
+    /// cost space). One that a running copy still has open (another job copying to the same name) is left alone. The
+    /// short temporary names of very long targets can't be told apart and are not cleaned up.
+    /// </summary>
+    private static void RemoveStaleStaging(string target)
+    {
+        if (Path.GetFileName(target).Length + StagingSuffixLength > MaxNameLength)
+            return;
+        try
         {
-            try
+            var folder = Path.GetDirectoryName(target)!;
+            var prefix = Path.GetFileName(target) + StagingMarker;
+            foreach (var leftover in Directory.EnumerateFiles(Win32.Extended(folder), prefix + "*.tmp"))
             {
-                if (File.Exists(staging))
-                {
-                    File.SetAttributes(staging, FileAttributes.Normal);
-                    File.Delete(staging);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Left over; the next replace of this file overwrites it.
+                var tail = Path.GetFileName(leftover)[prefix.Length..];
+                if (tail.Length == 12 && tail.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && uint.TryParse(tail[..8], System.Globalization.NumberStyles.HexNumber, null, out _)
+                    && !InUse(leftover))
+                    DeleteQuietly(leftover);
             }
         }
-        return code;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing to clean, or not now.
+        }
+    }
+
+    /// <summary>True when another handle has the file open (opening it without sharing fails then).</summary>
+    private static bool InUse(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 1);
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        try
+        {
+            var extended = Win32.Extended(path);
+            if (File.Exists(extended))
+            {
+                File.SetAttributes(extended, FileAttributes.Normal);
+                File.Delete(extended);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left over; a later copy of a large file to this name removes it.
+        }
     }
 
     private const int MaxDeviceRetries = 20;
@@ -587,7 +687,7 @@ public sealed unsafe partial class CopyJob
         public long Reported;
         public bool VerifyCounted;
         public bool Working; // inside Progress.Copying between the first and the last chunk of a large file
-        public bool MaybePartial; // a lost drive interrupted this file; an unfinished copy of it may be at the target
+
     }
 
     [UnmanagedCallersOnly]

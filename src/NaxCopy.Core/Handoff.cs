@@ -92,15 +92,21 @@ public static class HandoffProtocol
         return new HandoffRequest(mode, destination, sources) { Confirm = rawMode == 3 };
     }
 
-    /// <summary>Client side, as the Explorer handler does it; used for forwarding from a second instance and in tests.</summary>
+    /// <summary>
+    /// Client side, as the Explorer handler does it; used for forwarding from a second instance and in tests. The
+    /// server may identify the caller but not act as it (review 2026-10-27), and nothing is sent unless the server
+    /// runs as the same user: another account could create the pipe name first and read the paths.
+    /// </summary>
     public static async Task<bool> SendAsync(HandoffRequest request, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutSource.CancelAfter(timeout);
         try
         {
-            await using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
             await pipe.ConnectAsync(timeoutSource.Token);
+            if (!ServerIsCurrentUser(pipe))
+                return false;
             await pipe.WriteAsync(Serialize(request), timeoutSource.Token);
             var ack = new byte[1];
             return await pipe.ReadAsync(ack, timeoutSource.Token) == 1 && ack[0] == 1;
@@ -108,6 +114,21 @@ public static class HandoffProtocol
         catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    internal static bool ServerIsCurrentUser(NamedPipeClientStream pipe)
+    {
+        if (!Native.Win32.GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var processId))
+            return false;
+        using var process = Native.Win32.OpenProcess(Native.Win32.ProcessQueryLimitedInformation, false, processId);
+        if (process.IsInvalid || !Native.Win32.OpenProcessToken(process, 0x0008 /* TOKEN_QUERY */, out var token))
+            return false;
+        using (token)
+        {
+            using var identity = new WindowsIdentity(token.DangerousGetHandle());
+            using var current = WindowsIdentity.GetCurrent();
+            return identity.User is { } user && user == current.User;
         }
     }
 

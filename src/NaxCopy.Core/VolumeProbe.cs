@@ -29,6 +29,10 @@ public static unsafe class VolumeProbe
         return Win32.GetVolumeNameForVolumeMountPoint(root, buffer, 64) ? new string(buffer) : null;
     }
 
+    /// <summary>
+    /// Whether both paths are on one volume. Drive letters and mount points are compared by volume GUID, and SUBST
+    /// letters and junctions are resolved to where they really lead (a SUBST P: of C:\data is on C:'s volume).
+    /// </summary>
     public static bool SameVolume(string a, string b)
     {
         var rootA = GetVolumeRoot(a);
@@ -36,7 +40,19 @@ public static unsafe class VolumeProbe
         if (string.Equals(rootA, rootB, StringComparison.OrdinalIgnoreCase))
             return true;
         var idA = GetVolumeId(rootA);
-        return idA is not null && string.Equals(idA, GetVolumeId(rootB), StringComparison.OrdinalIgnoreCase);
+        if (idA is not null && string.Equals(idA, GetVolumeId(rootB), StringComparison.OrdinalIgnoreCase))
+            return true;
+        return VolumeOfResolved(a) is { } resolvedA && string.Equals(resolvedA, VolumeOfResolved(b), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The \\?\Volume{…}\ a path really lies on after SUBST letters and links are resolved, or null.</summary>
+    private static string? VolumeOfResolved(string path)
+    {
+        var resolved = FileIdentity.ResolvedPath(path, volumeGuid: true);
+        if (!resolved.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var end = resolved.IndexOf("}\\", StringComparison.Ordinal);
+        return end < 0 ? null : resolved[..(end + 2)];
     }
 
     public static long? GetFreeBytes(string path) =>
@@ -90,7 +106,7 @@ public sealed record CopyTuning(int SmallFileWorkers, int LargeFileWorkers, long
 
     public static CopyTuning For(VolumeMedia source, VolumeMedia destination)
     {
-        // Measured 2026-09-27, 20,000 files of 1-32 KB: NVMe -> RAID0 SSD 780 files/s at 1 worker, 2,600 at 16 (robocopy /MT:16 2,726);
+        // Measured 2026-09-27, 20,000 files of 1-32 KB: NVMe -> SSD array 780 files/s at 1 worker, 2,600 at 16 (robocopy /MT:16 2,726);
         // NVMe -> USB HDD 331 at 1, 656 at 8, 736 at 16. Small-file writes gain from parallelism even on a spinning disk
         // (write-back cache). Reads from an HDD, measured 2026-10-17 with a cold cache (standby list purged before each
         // run), 20,000 files of 1-32 KB, USB HDD -> NVMe: 1 worker 579-634 files/s, 2: 915-1,103, 4: 1,463-1,585,

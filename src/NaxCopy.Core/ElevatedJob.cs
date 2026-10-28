@@ -6,10 +6,10 @@ namespace NaxCopy.Core;
 /// <summary>
 /// Hands one job to an elevated Nax-Copy (started through UAC). The job travels as a file, and its SHA-256 on the
 /// command line: the elevated process runs only the exact job the user approved, even though any process of the
-/// user could write to the file in between. The elevated instance accepts nothing else — no pipe — so it can't be
+/// user could write to the file in between. The elevated instance accepts nothing else (it opens no pipe), so it can't be
 /// used to copy anywhere without a UAC prompt.
 /// </summary>
-public static class ElevatedJob
+public static unsafe class ElevatedJob
 {
     public const string Switch = "--elevated";
 
@@ -26,10 +26,17 @@ public static class ElevatedJob
     }
 
     /// <summary>
-    /// Reads the job named in <paramref name="arguments"/> and deletes the file. Null when the switch is missing, the
-    /// file is gone, or its content doesn't match the hash it was started with.
+    /// Reads the job named in <paramref name="arguments"/> and deletes its file. Null when the switch is missing, the
+    /// file isn't a plain job file directly inside a jobs folder (see <see cref="IsJobFolder"/>), or its content doesn't
+    /// match the hash.
     /// </summary>
-    public static CopyRequest? Load(IReadOnlyList<string> arguments)
+    /// <remarks>
+    /// This runs with administrator rights, so it must not delete or read anything a caller merely names: until 0.1.13
+    /// an elevated start with "--job &lt;any file&gt; --sha256 00" deleted that file before the hash was checked. Now the
+    /// file must carry a job file's name and sit directly in a jobs folder, neither it nor the folder may be a link, the
+    /// file is read and deleted through one handle that doesn't follow links, and it is deleted only when the hash matches.
+    /// </remarks>
+    public static CopyRequest? Load(IReadOnlyList<string> arguments, string jobDirectory)
     {
         var list = arguments.ToList();
         var jobIndex = list.IndexOf("--job");
@@ -37,31 +44,44 @@ public static class ElevatedJob
         if (!list.Contains(Switch) || jobIndex < 0 || hashIndex < 0 || jobIndex + 1 >= list.Count || hashIndex + 1 >= list.Count)
             return null;
 
-        var file = list[jobIndex + 1];
+        string file;
+        try
+        {
+            file = Path.GetFullPath(list[jobIndex + 1]);
+            if (Path.GetDirectoryName(file) is not { } folder || !IsJobFolder(folder, jobDirectory) || !IsJobFileName(Path.GetFileName(file)))
+                return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+
         byte[] bytes;
         try
         {
-            bytes = File.ReadAllBytes(file);
+            // DELETE access plus "don't follow a link at the last part": a link planted under the job's name is
+            // refused below, and the file that was read is the one deleted.
+            using var handle = Native.Win32.CreateFile(Native.Win32.Extended(file), 0x80000000 /* GENERIC_READ */ | Native.Win32.Delete,
+                0x1 /* FILE_SHARE_READ */, 0, Native.Win32.OpenExisting, Native.Win32.FlagOpenReparsePoint, 0);
+            if (handle.IsInvalid)
+                return null;
+            var info = new FileInfo(file);
+            if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 || info.Length > 16 * 1024 * 1024)
+                return null;
+            bytes = new byte[info.Length];
+            var read = RandomAccess.Read(handle, bytes, 0);
+            if (read != bytes.Length)
+                return null;
+
+            // Hash the bytes that are deserialized, not the file again, so nothing can change in between.
+            if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), list[hashIndex + 1], StringComparison.OrdinalIgnoreCase))
+                return null;
+            DeleteThroughHandle(handle);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
-        finally
-        {
-            try
-            {
-                File.Delete(file);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Leftover job files are harmless; the hash protects against reuse with other content.
-            }
-        }
-
-        // Hash the bytes that are deserialized, not the file again, so nothing can change in between.
-        if (!string.Equals(Convert.ToHexString(SHA256.HashData(bytes)), list[hashIndex + 1], StringComparison.OrdinalIgnoreCase))
-            return null;
         try
         {
             var payload = JsonSerializer.Deserialize<Payload>(bytes);
@@ -78,5 +98,32 @@ public static class ElevatedJob
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// This process's own jobs folder, or another account's "…\NaxCopy\jobs": when a standard user approves UAC with a
+    /// separate administrator's password, the elevated process runs in that administrator's profile, while the job
+    /// file was written into the standard user's. Neither the folder nor its parent may be a link.
+    /// </summary>
+    private static bool IsJobFolder(string folder, string jobDirectory)
+    {
+        folder = folder.TrimEnd('\\');
+        var own = string.Equals(folder, Path.GetFullPath(jobDirectory).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        var parent = Path.GetDirectoryName(folder);
+        var named = parent is not null && string.Equals(Path.GetFileName(folder), "jobs", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(parent), "NaxCopy", StringComparison.OrdinalIgnoreCase);
+        return (own || named) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0
+            && (parent is null || (File.GetAttributes(parent) & FileAttributes.ReparsePoint) == 0);
+    }
+
+    /// <summary>The names <see cref="Prepare"/> writes: 32 hex digits and ".json".</summary>
+    private static bool IsJobFileName(string name) =>
+        name.Length == 37 && name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && name[..32].All(char.IsAsciiHexDigit);
+
+    private static unsafe void DeleteThroughHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+    {
+        var flags = Native.Win32.FileDispositionDelete | Native.Win32.FileDispositionPosixSemantics;
+        // A leftover job file is harmless (it can only ever run with its own hash), so a failure here is ignored.
+        Native.Win32.SetFileInformationByHandle(handle, Native.Win32.FileDispositionInfoEx, &flags, sizeof(uint));
     }
 }

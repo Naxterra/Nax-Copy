@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
@@ -16,13 +17,49 @@ public sealed unsafe partial class CopyJob
 {
     private readonly List<string> _notes = [];
 
-    private readonly record struct DeleteEntry(string Path, long Size, FileAttributes Attributes)
+    /// <param name="CloudFolder">A folder with a reparse point that isn't a link (OneDrive and other cloud placeholders).</param>
+    private readonly record struct DeleteEntry(string Path, long Size, FileAttributes Attributes, bool CloudFolder = false)
     {
         public bool IsDirectory => (Attributes & FileAttributes.Directory) != 0;
 
-        /// <summary>A real folder whose contents go first; a junction or directory link is deleted like a file.</summary>
-        public bool IsContainer => IsDirectory && (Attributes & FileAttributes.ReparsePoint) == 0;
+        /// <summary>
+        /// A real folder whose contents go first. A junction or directory link is deleted like a file; a cloud folder
+        /// is a real folder (it used to count as a link, wasn't entered, and failed with "not empty").
+        /// </summary>
+        public bool IsContainer => IsDirectory && ((Attributes & FileAttributes.ReparsePoint) == 0 || CloudFolder);
+
+        public static DeleteEntry Of(string path, long size, FileAttributes attributes) =>
+            new(path, size, attributes, (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == (FileAttributes.Directory | FileAttributes.ReparsePoint)
+                && !IsLink(path));
+
+        /// <summary>A reparse point whose data can't be read counts as a link: it is removed itself, never entered.</summary>
+        public static bool IsLink(string path)
+        {
+            try
+            {
+                return new DirectoryInfo(path).LinkTarget is not null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
     }
+
+    /// <summary>
+    /// Every folder of the delete as it was when it was planned. Files and subfolders are deleted relative to a handle
+    /// of their parent folder, opened and checked against this identity, so a folder replaced by a junction after
+    /// planning can't redirect the delete outside the selection (review 2026-10-27: it deleted an outside folder's files).
+    /// </summary>
+    private readonly Dictionary<string, FileIdentity> _plannedFolders = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Folders of the delete whose identity couldn't be read (a file system without file IDs, such as FAT on a USB
+    /// stick). Their content is deleted by path, but only while neither they nor an unidentified folder above them has
+    /// become a link.
+    /// </summary>
+    private readonly HashSet<string> _unidentifiedFolders = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _changedFolders = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Total size of the files a delete removes, known after planning.</summary>
     public long DeleteBytes { get; private set; }
@@ -98,10 +135,11 @@ public sealed unsafe partial class CopyJob
     }
 
     /// <summary>
-    /// Measured 2026-10-02 on D: SSD, 10,000 files of 1-32 KB created by another program, Bitdefender active: Explorer's
-    /// engine 2,000-2,400 items/s; an unsigned program 370-450 whatever the worker count, because Bitdefender checks
-    /// every file it opens for deletion, one at a time for the whole PC. Excluded as a process, Nax-Copy.exe deleted
-    /// 10,000 originals of a move in no measurable extra time. Spinning disks are not measured yet.
+    /// Measured 2026-10-02 on an SSD with 10,000 files of 1-32 KB created by another program, with a virus scanner
+    /// active: Explorer's engine deleted 2,000-2,400 items/s, and an unsigned program 370-450 whatever the worker count,
+    /// because the scanner checks every file it opens for deletion, one at a time for the whole PC. Excluded as a
+    /// process, Nax-Copy.exe deleted 10,000 originals of a move in no measurable extra time. Spinning disks are not
+    /// measured yet.
     /// </summary>
     private static int DeleteWorkers(string path)
     {
@@ -140,7 +178,16 @@ public sealed unsafe partial class CopyJob
             return;
         }
 
-        var root = new DeleteEntry(full, (attributes & FileAttributes.Directory) == 0 ? new FileInfo(full).Length : 0, attributes);
+        DeleteEntry root;
+        try
+        {
+            root = DeleteEntry.Of(full, (attributes & FileAttributes.Directory) == 0 ? new FileInfo(full).Length : 0, attributes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AddFailure(new ItemFailure(source, "", ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
+            return; // this item only, not the whole delete
+        }
         if (!root.IsContainer)
         {
             files.Add(root);
@@ -157,17 +204,21 @@ public sealed unsafe partial class CopyJob
         while (pending.Count > 0)
         {
             var folder = pending.Pop();
+            if (FileIdentity.Of(folder) is { } identity)
+                _plannedFolders[folder] = identity;
+            else
+                _unidentifiedFolders.Add(folder);
             try
             {
                 foreach (var entry in new FileSystemEnumerable<DeleteEntry>(folder,
-                             static (ref FileSystemEntry e) => new DeleteEntry(e.ToFullPath(), e.IsDirectory ? 0 : e.Length, e.Attributes), options))
+                             static (ref FileSystemEntry e) => DeleteEntry.Of(e.ToFullPath(), e.IsDirectory ? 0 : e.Length, e.Attributes), options))
                 {
                     if ((++count & 4095) == 0)
                         cancellationToken.ThrowIfCancellationRequested();
                     if (entry.IsContainer)
                     {
                         folders.Add(entry);
-                        pending.Push(entry.Path); // junctions and links are deleted themselves, never followed
+                        pending.Push(entry.Path); // junctions and links are deleted themselves, never followed; cloud folders are entered
                     }
                     else
                     {
@@ -202,6 +253,7 @@ public sealed unsafe partial class CopyJob
         {
             var thread = new Thread(() =>
             {
+                using var parents = new ParentCache(this);
                 while (!_cancellation.IsCancellationRequested)
                 {
                     var start = Interlocked.Add(ref next, DeleteChunk) - DeleteChunk;
@@ -219,7 +271,7 @@ public sealed unsafe partial class CopyJob
                         }
                         try
                         {
-                            DeleteItem(list[index]);
+                            DeleteItem(list[index], parents);
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
@@ -238,12 +290,41 @@ public sealed unsafe partial class CopyJob
             thread.Join();
     }
 
-    private void DeleteItem(DeleteEntry entry)
+    private void DeleteItem(DeleteEntry entry, ParentCache parents)
     {
         Progress.CurrentFile = entry.Path;
+        var parent = Path.GetDirectoryName(entry.Path);
+        if (parent is not null && _unidentifiedFolders.Contains(parent))
+        {
+            if (parents.BecameLink(parent) is { } changed)
+            {
+                Interlocked.Increment(ref Progress.FilesDone);
+                ReportChangedFolder(changed, 0);
+                return;
+            }
+            DeleteItemAt(entry, () => DeleteOnce(entry));
+            return;
+        }
+        if (parent is null || !_plannedFolders.ContainsKey(parent))
+        {
+            // A selected item itself: its parent isn't part of the delete, so its path is what the user chose.
+            DeleteItemAt(entry, () => DeleteOnce(entry));
+            return;
+        }
+        if (parents.Open(parent) is not { } handle)
+        {
+            Interlocked.Increment(ref Progress.FilesDone);
+            ReportChangedFolder(parent, parents.LastError);
+            return;
+        }
+        DeleteItemAt(entry, () => DeleteInFolder(handle, entry));
+    }
+
+    private void DeleteItemAt(DeleteEntry entry, Func<int> deleteOnce)
+    {
         var attempt = 0;
         int code;
-        while ((code = DeleteOnce(entry)) is Win32.ErrorSharingViolation or Win32.ErrorLockViolation && attempt++ < Options.Retries)
+        while ((code = deleteOnce()) is Win32.ErrorSharingViolation or Win32.ErrorLockViolation && attempt++ < Options.Retries)
             Thread.Sleep(Options.RetryDelay);
 
         Interlocked.Increment(ref Progress.FilesDone);
@@ -258,6 +339,136 @@ public sealed unsafe partial class CopyJob
             return;
         _failures.Enqueue(new ItemFailure(entry.Path, "", new Win32Exception(code).Message, code, Detail: ItemFailure.SystemText(code)));
         Interlocked.Increment(ref Progress.FilesFailed);
+    }
+
+    /// <summary>One failure per folder that no longer is the folder that was planned; nothing inside it is touched.</summary>
+    private void ReportChangedFolder(string folder, int error)
+    {
+        if (!_changedFolders.TryAdd(folder, 0))
+            return;
+        if (error is 0 or Win32.ErrorFileNotFound or Win32.ErrorPathNotFound)
+        {
+            if (!Directory.Exists(Win32.Extended(folder)))
+                return; // gone in the meantime (for example deleted by someone else): nothing left to delete
+            _failures.Enqueue(new ItemFailure(folder, "", "The folder was replaced after planning (for example by a link); its content was not deleted.", 0,
+                Kind: FailureKind.FolderChanged));
+        }
+        else
+        {
+            _failures.Enqueue(new ItemFailure(folder, "", new Win32Exception(error).Message, error, Detail: ItemFailure.SystemText(error)));
+        }
+        Interlocked.Increment(ref Progress.FilesFailed);
+    }
+
+    /// <summary>
+    /// A worker's handle on the folder it is deleting in. Workers take 32 consecutive items, mostly from one folder,
+    /// so the folder is opened and checked once per chunk rather than once per item.
+    /// </summary>
+    private sealed class ParentCache(CopyJob job) : IDisposable
+    {
+        private string? _path;
+        private Microsoft.Win32.SafeHandles.SafeFileHandle? _handle;
+
+        public int LastError { get; private set; }
+
+        /// <summary>A handle on the planned folder, or null when the path no longer leads to it.</summary>
+        public Microsoft.Win32.SafeHandles.SafeFileHandle? Open(string folder)
+        {
+            if (string.Equals(folder, _path, StringComparison.OrdinalIgnoreCase))
+                return _handle;
+            _handle?.Dispose();
+            _path = folder;
+            _handle = Win32.CreateFile(Win32.Extended(folder), Win32.FileListDirectory | Win32.FileTraverse | Win32.Synchronize | Win32.FileReadAttributes,
+                Win32.ShareAll, 0, Win32.OpenExisting, Win32.FlagBackupSemantics, 0);
+            if (_handle.IsInvalid)
+            {
+                LastError = Marshal.GetLastPInvokeError();
+                _handle.Dispose();
+                _handle = null;
+                return null;
+            }
+            if (FileIdentity.Of(_handle) != job._plannedFolders[folder])
+            {
+                LastError = 0;
+                _handle.Dispose();
+                _handle = null;
+            }
+            return _handle;
+        }
+
+        private string? _checkedPath;
+        private string? _checkedResult;
+
+        /// <summary>
+        /// For a folder without identity: the first folder of the delete on its way up (itself included) that is now a
+        /// link, or null when none is. Checked once per chunk, like <see cref="Open"/>.
+        /// </summary>
+        public string? BecameLink(string folder)
+        {
+            if (string.Equals(folder, _checkedPath, StringComparison.OrdinalIgnoreCase))
+                return _checkedResult;
+            _checkedPath = folder;
+            _checkedResult = null;
+            for (var current = folder; current is not null && (job._unidentifiedFolders.Contains(current) || job._plannedFolders.ContainsKey(current));
+                 current = Path.GetDirectoryName(current))
+            {
+                FileAttributes attributes;
+                try
+                {
+                    attributes = File.GetAttributes(Win32.Extended(current));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    break; // gone or unreadable: the deletes by path fail on their own and are reported
+                }
+                if ((attributes & FileAttributes.ReparsePoint) != 0 && DeleteEntry.IsLink(Win32.Extended(current)))
+                {
+                    _checkedResult = current;
+                    break;
+                }
+            }
+            return _checkedResult;
+        }
+
+        public void Dispose() => _handle?.Dispose();
+    }
+
+    /// <summary>
+    /// Deletes one entry by its name inside an already checked folder handle (NtCreateFile with RootDirectory), never
+    /// following a link at the entry itself. 0 or a Win32 error code.
+    /// </summary>
+    private static int DeleteInFolder(Microsoft.Win32.SafeHandles.SafeFileHandle folder, DeleteEntry entry)
+    {
+        var name = Path.GetFileName(entry.Path);
+        nint raw;
+        int status;
+        fixed (char* chars = name)
+        {
+            var unicode = new Win32.UnicodeString { Length = (ushort)(name.Length * 2), MaximumLength = (ushort)(name.Length * 2), Buffer = chars };
+            var attributes = new Win32.ObjectAttributes
+            {
+                Length = sizeof(Win32.ObjectAttributes),
+                RootDirectory = folder.DangerousGetHandle(),
+                ObjectName = &unicode,
+                Attributes = Win32.ObjCaseInsensitive,
+            };
+            Win32.IoStatusBlock io;
+            status = Win32.NtCreateFile(out raw, Win32.Delete | Win32.Synchronize | Win32.FileReadAttributes, &attributes, &io, null, 0, Win32.ShareAll,
+                Win32.FileOpen, Win32.FileOpenReparsePointOption | Win32.FileSynchronousIoNonAlert | Win32.FileOpenForBackupIntent, null, 0);
+        }
+        if (status < 0)
+            return Win32.RtlNtStatusToDosError(status);
+        using (var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(raw, ownsHandle: true))
+        {
+            var flags = Win32.FileDispositionDelete | Win32.FileDispositionPosixSemantics | Win32.FileDispositionIgnoreReadOnlyAttribute;
+            if (Win32.SetFileInformationByHandle(handle, Win32.FileDispositionInfoEx, &flags, sizeof(uint)))
+                return 0;
+            var error = Marshal.GetLastPInvokeError();
+            if (error is not (Win32.ErrorInvalidParameter or Win32.ErrorNotSupported or Win32.ErrorInvalidFunction))
+                return error;
+        }
+        // FAT32 and exFAT have no extended form, and no links either, so the classic path-based delete is safe there.
+        return DeleteOnce(entry);
     }
 
     private static bool IsInsideFolder(string path, string folder) =>

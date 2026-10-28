@@ -98,15 +98,20 @@ public sealed class JobQueue
     private static bool IsInside(string path, string folder) =>
         path.Length > folder.Length + 1 && path[folder.Length] == '\\' && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Queues the failed items of a finished job again. Targets left by a failed attempt are overwritten.</summary>
-    public QueuedJob? EnqueueRetry(QueuedJob finished, CopyOptions options)
+    /// <summary>
+    /// Queues the failed items of a finished job again. A target the earlier attempt created itself (for example a copy
+    /// whose original couldn't be deleted) is replaced without asking. Any other existing target goes through the
+    /// normal conflict policy and <paramref name="conflictResolver"/>, because a file can fail before its conflict check
+    /// (source in use, lost drive), and the file at the target may be the user's own.
+    /// </summary>
+    public QueuedJob? EnqueueRetry(QueuedJob finished, CopyOptions options, Func<ConflictInfo, CancellationToken, Task<ConflictResolution>>? conflictResolver = null)
     {
         if (finished.Request.Mode == CopyMode.Delete)
             return DeleteRetryRequest(finished) is { } request ? Add(request, new CopyJob(request, options), isRetry: true) : null;
         if (finished.Job.Plan is not { } plan || finished.Result is not { Failures.Count: > 0 } result)
             return null;
-        options.Conflict = ConflictPolicy.Overwrite;
-        return Add(finished.Request, new CopyJob(CopyPlan.ForRetry(plan, result.Failures), options), isRetry: true);
+        options.ReplaceableTargets = finished.Job.CreatedTargets;
+        return Add(finished.Request, new CopyJob(CopyPlan.ForRetry(plan, result.Failures), options) { ConflictResolver = conflictResolver }, isRetry: true);
     }
 
     /// <summary>
@@ -167,14 +172,23 @@ public sealed class JobQueue
         JobChanged?.Invoke(job);
     }
 
+    /// <summary>
+    /// Under the queue lock, so a job can't be started between "not started yet" and "mark as cancelled" (it then
+    /// showed as failed with the message "Failed").
+    /// </summary>
     public void Cancel(QueuedJob job)
     {
-        job.Cancellation.Cancel();
-        job.Job.Resume();
-        if (job.Completion is null)
+        bool notStarted;
+        lock (_lock)
         {
-            lock (_lock)
+            job.Cancellation.Cancel();
+            notStarted = job.Completion is null;
+            if (notStarted)
                 job.Result = new CopyResult(JobState.Cancelled, 0, 0, 0, 0, TimeSpan.Zero, [], []);
+        }
+        job.Job.Resume();
+        if (notStarted)
+        {
             JobChanged?.Invoke(job);
             Pump();
         }
@@ -206,14 +220,17 @@ public sealed class JobQueue
             JobChanged?.Invoke(job);
     }
 
+    /// <summary>Called under the queue lock.</summary>
     private void Start(QueuedJob job)
     {
+        if (job.Cancellation.IsCancellationRequested)
+            return; // cancelled before it started; Cancel has set its result
         job.Completion = job.Job.RunAsync(job.Cancellation.Token);
         job.Completion.ContinueWith(task =>
         {
             lock (_lock)
-                job.Result = task.IsCompletedSuccessfully
-                    ? task.Result
+                job.Result = task.IsCompletedSuccessfully ? task.Result
+                    : task.IsCanceled ? new CopyResult(JobState.Cancelled, 0, 0, 0, 0, TimeSpan.Zero, [], [])
                     : new CopyResult(JobState.Failed, 0, 0, 0, 0, TimeSpan.Zero, [new ItemFailure("", "", task.Exception?.GetBaseException().Message ?? "Failed", 0)], []);
             JobChanged?.Invoke(job);
             Pump();

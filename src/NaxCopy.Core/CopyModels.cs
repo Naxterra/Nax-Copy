@@ -56,6 +56,12 @@ public sealed class CopyOptions
     /// verified. A file just downloaded or shown in Explorer's preview is usually let go within seconds (2026-10-22).
     /// </summary>
     public TimeSpan SourceInUseWait { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Retry: targets the earlier attempt of this job created itself. Only these are replaced without asking; every
+    /// other existing target goes through the conflict policy, because it may be the user's own file.
+    /// </summary>
+    public IReadOnlySet<string>? ReplaceableTargets { get; set; }
 }
 
 public sealed record ConflictInfo(string Source, string Target, long SourceSize, DateTime SourceModifiedUtc, long TargetSize, DateTime TargetModifiedUtc);
@@ -80,6 +86,10 @@ public enum FailureKind
     BinRecordLeft,
     DriveRoot,
     NoSpace,
+    /// <summary>Source and target are the same file under two paths (a SUBST letter, a junction); nothing was changed.</summary>
+    SameFile,
+    /// <summary>A folder of a delete was replaced (for example by a junction) after planning; its content was not deleted.</summary>
+    FolderChanged,
 }
 
 /// <param name="Message">English, complete (for the CLI, logs and the history).</param>

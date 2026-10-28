@@ -73,6 +73,9 @@ public static class CopyPlanner
         var destination = Normalize(request.Destination);
         var plan = new CopyPlan { Mode = request.Mode, Destination = destination };
         var destinationAncestor = ExistingAncestor(destination);
+        // What the destination really is, with SUBST letters, junctions and mount points resolved: P:\ for a SUBST of
+        // C:\data must count as C:\data, or a move "between drives" copies a file onto itself and then deletes it.
+        var resolvedDestination = FileIdentity.ResolvedPath(destination);
         // Rename or copy is decided per item: a move from C: and D: to D: renames the D: items and copies the C: ones.
         // Items of one selection share their folder, so the volume lookup is done once per folder.
         var sameVolumeByFolder = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -97,14 +100,16 @@ public static class CopyPlanner
             if (string.IsNullOrEmpty(name))
                 name = source.TrimEnd('\\', ':'); // a drive root such as E:\ becomes a folder named E
             var target = Path.Combine(destination, name);
+            var resolvedSource = FileIdentity.FinalPath(source) ?? source;
+            var resolvedTarget = Path.Combine(resolvedDestination, name);
 
-            if (isDirectory && IsSameOrInside(destination, source))
+            if (isDirectory && (IsSameOrInside(destination, source) || IsSameOrInside(resolvedDestination, resolvedSource)))
             {
                 plan.Problems.Add(new ItemFailure(source, target, "A folder cannot be copied or moved into itself.", 0, Kind: FailureKind.IntoItself));
                 continue;
             }
 
-            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase) || string.Equals(resolvedSource, resolvedTarget, StringComparison.OrdinalIgnoreCase))
             {
                 if (request.Mode == CopyMode.Move)
                     continue; // moving onto itself is a no-op

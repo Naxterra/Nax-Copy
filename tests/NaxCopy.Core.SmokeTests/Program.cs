@@ -1,5 +1,12 @@
 using NaxCopy.Core;
 
+// Child mode for the "killed half way" test: copy one file and get killed by the parent in the middle of it.
+if (args is ["--child-copy", var childSource, var childTarget])
+{
+    await new CopyJob(new CopyRequest([childSource], childTarget, CopyMode.Copy), new CopyOptions { UnbufferedLargeFiles = true }).RunAsync();
+    return 0;
+}
+
 // dotnet run -- [--second-volume <folder on another drive>]
 // Everything happens under %TEMP%\NaxCopySmoke (and <folder>\NaxCopySmoke), which is deleted before and after.
 // Own pipe name, so the hand-off tests don't collide with a Nax-Copy that is running on this PC.
@@ -354,14 +361,38 @@ try
     var jobDirectory = Path.Combine(root, "jobs");
     var elevatedRequest = new CopyRequest([@"C:\Quelle\a.txt", @"C:\Quelle\Ordner"], @"C:\Program Files\Ziel", CopyMode.Move);
     var elevatedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory);
-    var loaded = ElevatedJob.Load(elevatedArgs);
+    var loaded = ElevatedJob.Load(elevatedArgs, jobDirectory);
     Check(loaded is not null && loaded.Mode == CopyMode.Move && loaded.Destination == elevatedRequest.Destination && loaded.Sources.SequenceEqual(elevatedRequest.Sources),
         "elevated job: loads exactly what was prepared");
     Check(!Directory.EnumerateFiles(jobDirectory).Any(), "elevated job: the job file is deleted after loading");
-    Check(ElevatedJob.Load(elevatedArgs) is null, "elevated job: can't be loaded twice");
+    Check(ElevatedJob.Load(elevatedArgs, jobDirectory) is null, "elevated job: can't be loaded twice");
     var tamperedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory).ToList();
     File.WriteAllText(tamperedArgs[tamperedArgs.IndexOf("--job") + 1], """{"Mode":0,"Destination":"C:\\Windows\\System32","Sources":["C:\\evil.dll"]}""");
-    Check(ElevatedJob.Load(tamperedArgs) is null, "elevated job: a changed job file is refused");
+    Check(ElevatedJob.Load(tamperedArgs, jobDirectory) is null, "elevated job: a changed job file is refused");
+
+    // Review 2026-10-27: the elevated instance deleted whatever file "--job" named, before checking the hash.
+    var unrelated = Path.Combine(root, "unrelated-precious.txt");
+    File.WriteAllText(unrelated, "must survive");
+    Check(ElevatedJob.Load([ElevatedJob.Switch, "--job", unrelated, "--sha256", "00"], jobDirectory) is null && File.Exists(unrelated),
+        "elevated job: a file outside the jobs folder named on the command line is refused and not deleted");
+    var wrongHashArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory).ToList();
+    wrongHashArgs[wrongHashArgs.IndexOf("--sha256") + 1] = new string('0', 64);
+    var wrongHashFile = wrongHashArgs[wrongHashArgs.IndexOf("--job") + 1];
+    Check(ElevatedJob.Load(wrongHashArgs, jobDirectory) is null && File.Exists(wrongHashFile),
+        "elevated job: a job file whose hash doesn't match is refused and not deleted");
+    File.Delete(wrongHashFile);
+    // UAC approved with another administrator's password: the elevated process has its own profile.
+    var otherUserJobs = Path.Combine(root, "OtherUser", "NaxCopy", "jobs");
+    var otherUserArgs = ElevatedJob.Prepare(elevatedRequest, otherUserJobs);
+    Check(ElevatedJob.Load(otherUserArgs, jobDirectory) is { Mode: CopyMode.Move } && !Directory.EnumerateFiles(otherUserJobs).Any(),
+        "elevated job: a job written into the invoking user's jobs folder loads in an administrator's process with another profile");
+    var renamedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory).ToList();
+    var renamedFile = Path.Combine(jobDirectory, "precious.json");
+    File.Move(renamedArgs[renamedArgs.IndexOf("--job") + 1], renamedFile);
+    renamedArgs[renamedArgs.IndexOf("--job") + 1] = renamedFile;
+    Check(ElevatedJob.Load(renamedArgs, jobDirectory) is null && File.Exists(renamedFile),
+        "elevated job: a file in the jobs folder without a job file's name is refused and not deleted");
+    File.Delete(renamedFile);
 
     // Hand-off protocol and server
     var sent = new HandoffRequest(CopyMode.Move, @"D:\Ziel mit Ümlaut", [@"C:\a.txt", @"C:\Ordner\b", new string('x', 300)]);
@@ -377,7 +408,7 @@ try
     try { HandoffProtocol.Parse(deleteBytes.AsSpan(4)); } catch (InvalidDataException) { mislabelled = true; }
     Check(mislabelled, "hand-off: mode 2 under the old NXC1 magic is refused");
     var deleteArgs = ElevatedJob.Prepare(new CopyRequest(deleteSent.Sources, "", CopyMode.Delete) { RemoveIfEmpty = [@"D:\Data"] }, jobDirectory);
-    Check(ElevatedJob.Load(deleteArgs) is { Mode: CopyMode.Delete, Destination: "", RemoveIfEmpty: [@"D:\Data"] }, "elevated job: a delete without destination loads, with the folders to remove if empty");
+    Check(ElevatedJob.Load(deleteArgs, jobDirectory) is { Mode: CopyMode.Delete, Destination: "", RemoveIfEmpty: [@"D:\Data"] }, "elevated job: a delete without destination loads, with the folders to remove if empty");
     var confirmSent = new HandoffRequest(CopyMode.Delete, "", [@"D:\Data\a.txt", @"D:\Data\Ordner"]) { Confirm = true };
     parsed = HandoffProtocol.Parse(HandoffProtocol.Serialize(confirmSent).AsSpan(4));
     Check(parsed is { Mode: CopyMode.Delete, Confirm: true } && parsed.Sources.SequenceEqual(confirmSent.Sources) && !HandoffProtocol.Parse(HandoffProtocol.Serialize(deleteSent).AsSpan(4)).Confirm,
@@ -477,11 +508,34 @@ try
         stopReplace.Cancel();
         result = await replaceRun;
     }
-    Check(File.ReadAllText(Path.Combine(replaceDir, "large.bin")) == "the original, still intact" && !File.Exists(Path.Combine(replaceDir, "large.bin.naxcopy-tmp")),
+    Check(File.ReadAllText(Path.Combine(replaceDir, "large.bin")) == "the original, still intact" && !Directory.EnumerateFiles(replaceDir, "*.naxcopy-*.tmp").Any(),
         $"replace cancelled half way: the original is untouched, no temporary file left ({result.State})");
     result = await Run(new CopyRequest([Path.Combine(bigVerify, "large.bin")], replaceDir, CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Overwrite });
-    Check(result.FilesCopied == 1 && new FileInfo(Path.Combine(replaceDir, "large.bin")).Length == 384L * 1024 * 1024 && !File.Exists(Path.Combine(replaceDir, "large.bin.naxcopy-tmp")),
+    Check(result.FilesCopied == 1 && new FileInfo(Path.Combine(replaceDir, "large.bin")).Length == 384L * 1024 * 1024 && !Directory.EnumerateFiles(replaceDir, "*.naxcopy-*.tmp").Any(),
         "replace that finishes: the new file is in place");
+
+    // Review 2026-10-28: the temporary name "<name>.naxcopy-xxxxxxxx.tmp" pushed a 240-character name past 255
+    var longNames = Path.Combine(root, "long-names");
+    Directory.CreateDirectory(Path.Combine(longNames, "dst"));
+    var longName = new string('n', 236) + ".bin";
+    File.WriteAllBytes(Path.Combine(longNames, longName), new byte[200 * 1024]);
+    result = await Run(new CopyRequest([Path.Combine(longNames, longName)], Path.Combine(longNames, "dst"), CopyMode.Copy), new CopyOptions { Tuning = smallLargeThreshold });
+    var firstLong = result.FilesCopied == 1 && result.Failures.Count == 0;
+    File.WriteAllBytes(Path.Combine(longNames, longName), new byte[300 * 1024]);
+    result = await Run(new CopyRequest([Path.Combine(longNames, longName)], Path.Combine(longNames, "dst"), CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Overwrite, Tuning = smallLargeThreshold });
+    Check(firstLong && result.FilesCopied == 1 && new FileInfo(Path.Combine(longNames, "dst", longName)).Length == 300 * 1024 && Directory.GetFiles(Path.Combine(longNames, "dst")).Length == 1,
+        $"long name: a large file with a 240-character name is copied and replaced, and no temporary file is left ({result.Failures.FirstOrDefault()?.Message})");
+
+    // Review 2026-10-28: the cleanup of leftover temporary files removed the live one of another job copying to the same name
+    var liveStaging = Path.Combine(longNames, "dst", "big.bin.naxcopy-1a2b3c4d.tmp");
+    File.WriteAllBytes(Path.Combine(longNames, "big.bin"), new byte[200 * 1024]);
+    using (var otherJob = new FileStream(liveStaging, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Delete))
+    {
+        result = await Run(new CopyRequest([Path.Combine(longNames, "big.bin")], Path.Combine(longNames, "dst"), CopyMode.Copy), new CopyOptions { Tuning = smallLargeThreshold });
+        Check(result.FilesCopied == 1 && File.Exists(liveStaging),
+            "temporary files: one that another copy still has open is not removed");
+    }
+    File.Delete(liveStaging);
 
     // History: what finished jobs leave behind, newest first
     JobHistory.FilePath = Path.Combine(root, "history.jsonl");
@@ -523,6 +577,119 @@ try
     }
     Check(result.Failures is [{ Kind: FailureKind.SourceNotDeleted, ErrorCode: 32 } held] && held.Detail == ItemFailure.SystemText(32) && File.Exists(inUse),
         $"move: an original held the whole time is reported as such, in Windows' language ({result.Failures.FirstOrDefault()?.Detail})");
+
+    // Review 2026-10-27: "Retry failed" replaced the user's own file at the target without asking, because a file
+    // can fail (source in use) before its conflict check, and the retry forced "replace".
+    var retryOwn = Path.Combine(root, "retry-own");
+    Directory.CreateDirectory(Path.Combine(retryOwn, "dst"));
+    File.WriteAllText(Path.Combine(retryOwn, "doc.txt"), "SOURCE VERSION");
+    File.WriteAllText(Path.Combine(retryOwn, "dst", "doc.txt"), "USER VERSION");
+    var retryQueue = new JobQueue { QueuePerDisk = false };
+    var asksFirst = 0;
+    QueuedJob retryFirst;
+    using (File.Open(Path.Combine(retryOwn, "doc.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        retryFirst = retryQueue.Enqueue(new CopyRequest([Path.Combine(retryOwn, "doc.txt")], Path.Combine(retryOwn, "dst"), CopyMode.Copy),
+            new CopyOptions { RetryDelay = TimeSpan.FromMilliseconds(50) },
+            (_, _) => { Interlocked.Increment(ref asksFirst); return Task.FromResult(new ConflictResolution(ConflictAction.Skip, false)); });
+        await retryFirst.Completion!;
+        for (var i = 0; i < 50 && !retryFirst.IsFinished; i++)
+            await Task.Delay(20);
+    }
+    var asksRetry = 0;
+    var retrySecond = retryQueue.EnqueueRetry(retryFirst, new CopyOptions(),
+        (_, _) => { Interlocked.Increment(ref asksRetry); return Task.FromResult(new ConflictResolution(ConflictAction.Skip, false)); });
+    await retrySecond!.Completion!;
+    Check(File.ReadAllText(Path.Combine(retryOwn, "dst", "doc.txt")) == "USER VERSION" && (asksFirst + asksRetry) >= 1,
+        $"retry: an existing file the job didn't create is not replaced without asking (asked {asksFirst} + {asksRetry})");
+
+    // ... while a copy the job made itself (its original couldn't be deleted) is replaced on retry without a question
+    var ownMove = Path.Combine(root, "retry-own-move");
+    Directory.CreateDirectory(ownMove);
+    File.WriteAllText(Path.Combine(ownMove, "moved.txt"), "content");
+    var ownMoveDst = Path.Combine(otherRoot ?? root, "retry-own-move-dst");
+    QueuedJob ownFirst;
+    using (File.Open(Path.Combine(ownMove, "moved.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        ownFirst = retryQueue.Enqueue(new CopyRequest([Path.Combine(ownMove, "moved.txt")], ownMoveDst, CopyMode.Move), new CopyOptions { SourceInUseWait = TimeSpan.FromMilliseconds(300) });
+        await ownFirst.Completion!;
+        for (var i = 0; i < 50 && !ownFirst.IsFinished; i++)
+            await Task.Delay(20);
+    }
+    var asksOwn = 0;
+    var ownRetry = retryQueue.EnqueueRetry(ownFirst, new CopyOptions(),
+        (_, _) => { Interlocked.Increment(ref asksOwn); return Task.FromResult(new ConflictResolution(ConflictAction.Skip, false)); });
+    result = await ownRetry!.Completion!;
+    Check(otherRoot is null || (asksOwn == 0 && result.Failures.Count == 0 && !File.Exists(Path.Combine(ownMove, "moved.txt")) && File.Exists(Path.Combine(ownMoveDst, "moved.txt"))),
+        $"retry: the job's own copy is replaced without a question and the move finishes ({asksOwn} asked, {result.Failures.FirstOrDefault()?.Message})");
+
+    // Review 2026-10-27: a copy killed half way left a full-size damaged file under the real name, which a later
+    // "replace if newer" kept. Now a large file is written under a temporary name and renamed at the end.
+    var killedDst = Path.Combine(root, "killed-dst");
+    Directory.CreateDirectory(killedDst);
+    var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+    {
+        ArgumentList = { "--child-copy", Path.Combine(bigVerify, "large.bin"), killedDst },
+        UseShellExecute = false,
+        CreateNoWindow = true,
+    })!;
+    var sawTemporary = false;
+    for (var i = 0; i < 3000 && !child.HasExited && !sawTemporary; i++)
+    {
+        sawTemporary = Directory.EnumerateFiles(killedDst, "large.bin.naxcopy-*.tmp").Any();
+        if (!sawTemporary)
+            await Task.Delay(1);
+    }
+    if (!child.HasExited)
+        child.Kill();
+    child.WaitForExit();
+    Check(sawTemporary && !File.Exists(Path.Combine(killedDst, "large.bin")),
+        "killed copy: a large file stopped half way leaves nothing under its real name");
+    result = await Run(new CopyRequest([Path.Combine(bigVerify, "large.bin")], killedDst, CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.OverwriteIfNewer, Verify = true });
+    Check(result.FilesCopied == 1 && result.FilesVerified == 1 && !Directory.EnumerateFiles(killedDst, "*.naxcopy-*.tmp").Any(),
+        "killed copy: the next run copies the file completely and removes the leftover temporary file");
+
+    // Review 2026-10-27: replacing a.txt destroyed a user's own file named "a.txt.naxcopy-tmp" (the old fixed temporary name)
+    var tmpNames = Path.Combine(root, "tmp-names");
+    Directory.CreateDirectory(Path.Combine(tmpNames, "dst"));
+    File.WriteAllText(Path.Combine(tmpNames, "a.txt"), "new");
+    File.WriteAllText(Path.Combine(tmpNames, "dst", "a.txt"), "old");
+    File.WriteAllText(Path.Combine(tmpNames, "dst", "a.txt.naxcopy-tmp"), "the user's own file");
+    result = await Run(new CopyRequest([Path.Combine(tmpNames, "a.txt")], Path.Combine(tmpNames, "dst"), CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Overwrite });
+    Check(File.ReadAllText(Path.Combine(tmpNames, "dst", "a.txt")) == "new" && File.ReadAllText(Path.Combine(tmpNames, "dst", "a.txt.naxcopy-tmp")) == "the user's own file",
+        "replace: a user file with a name like the temporary file stays untouched");
+
+    // Review 2026-10-27: a folder replaced by a junction after planning made the delete remove an outside folder's files
+    var swapTree = Path.Combine(root, "delete-swap");
+    Directory.CreateDirectory(Path.Combine(swapTree, "X"));
+    for (var i = 0; i < 5; i++)
+        File.WriteAllText(Path.Combine(swapTree, "X", $"f{i}.txt"), "inside");
+    var outsideFolder = Path.Combine(root, "delete-swap-outside");
+    Directory.CreateDirectory(outsideFolder);
+    for (var i = 0; i < 5; i++)
+        File.WriteAllText(Path.Combine(outsideFolder, $"f{i}.txt"), "outside, must survive");
+    var swapJob = new CopyJob(new CopyRequest([swapTree], "", CopyMode.Delete), new CopyOptions());
+    swapJob.Pause();
+    var swapRun = swapJob.RunAsync();
+    for (var i = 0; i < 500 && swapJob.Progress.Snapshot().TotalFiles == 0; i++)
+        await Task.Delay(10);
+    Directory.Move(Path.Combine(swapTree, "X"), Path.Combine(root, "delete-swap-real-X"));
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{Path.Combine(swapTree, "X")}\" \"{outsideFolder}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+    swapJob.Resume();
+    result = await swapRun;
+    Check(Directory.EnumerateFiles(outsideFolder).Count() == 5 && result.Failures.Any(static f => f.Kind == FailureKind.FolderChanged),
+        $"delete: a folder swapped for a junction after planning keeps the outside files ({Directory.EnumerateFiles(outsideFolder).Count()} left, {result.Failures.FirstOrDefault()?.Kind})");
+    if (Directory.Exists(Path.Combine(swapTree, "X")))
+        Directory.Delete(Path.Combine(swapTree, "X")); // the junction itself
+
+    // Review 2026-10-27: a job cancelled at the moment it was started showed as "Failed"
+    var cancelQueue = new JobQueue { QueuePerDisk = false };
+    var cancelledEarly = cancelQueue.Enqueue(new CopyRequest([src], Path.Combine(root, "cancel-early"), CopyMode.Copy), new CopyOptions());
+    cancelQueue.Cancel(cancelledEarly);
+    for (var i = 0; i < 200 && !cancelledEarly.IsFinished; i++)
+        await Task.Delay(20);
+    await Task.Delay(200);
+    Check(cancelledEarly.Result?.State == JobState.Cancelled, $"queue: a job cancelled as it starts shows as cancelled, not failed ({cancelledEarly.Result?.State})");
 
     // Review 2026-10-17: retry deleted a file that was created after the first attempt. Now: only what failed.
     var retryScope = Path.Combine(root, "delete-retry-scope");
@@ -592,6 +759,30 @@ try
     result = await new CopyJob(new CopyRequest([Path.Combine(fakeBin, "$RTEST01")], "", CopyMode.Delete)).RunAsync();
     Check(result.Failures.Count == 0 && !Directory.Exists(Path.Combine(fakeBin, "$RTEST01")) && !File.Exists(Path.Combine(fakeBin, "$ITEST01")) && File.Exists(Path.Combine(fakeBin, "$IOTHER2")),
         "recycle bin: content and its record are removed, nothing else");
+
+    // Review 2026-10-27: a move onto the same file through a SUBST letter copied the file onto itself, the check
+    // compared it with itself, and the "original" was deleted. Now the planner resolves the letter first.
+    var aliasDir = Path.Combine(root, "alias");
+    Directory.CreateDirectory(Path.Combine(aliasDir, "inner"));
+    File.WriteAllText(Path.Combine(aliasDir, "only-copy.txt"), "the only copy");
+    var aliasLetter = Enumerable.Range('M', 14).Select(static c => $"{(char)c}:").First(static d => !Directory.Exists(d + "\\"));
+    void SubstAlias(string arguments) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("subst.exe", arguments) { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+    SubstAlias($"{aliasLetter} \"{aliasDir}\"");
+    try
+    {
+        result = await Run(new CopyRequest([Path.Combine(aliasDir, "only-copy.txt")], aliasLetter + "\\", CopyMode.Move), new CopyOptions { Conflict = ConflictPolicy.Overwrite });
+        Check(File.Exists(Path.Combine(aliasDir, "only-copy.txt")) && File.ReadAllText(Path.Combine(aliasDir, "only-copy.txt")) == "the only copy",
+            $"move onto the same file through a SUBST letter keeps the file ({result.State}, {result.FilesCopied} moved, {result.Failures.FirstOrDefault()?.Kind})");
+        result = await Run(new CopyRequest([Path.Combine(aliasDir, "only-copy.txt")], aliasLetter + "\\", CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Overwrite });
+        Check(File.ReadAllText(Path.Combine(aliasDir, "only-copy.txt")) == "the only copy" && File.Exists(Path.Combine(aliasDir, "only-copy (2).txt")),
+            "copy onto the same file through a SUBST letter makes a numbered copy instead");
+        result = await Run(new CopyRequest([aliasDir], aliasLetter + "\\inner", CopyMode.Copy));
+        Check(result.Failures.Any(static f => f.Kind == FailureKind.IntoItself), "copying a folder into itself through a SUBST letter is refused");
+    }
+    finally
+    {
+        SubstAlias($"{aliasLetter} /D");
+    }
 
     // Cross-volume move: copy, verify, delete source
     if (otherRoot is not null)

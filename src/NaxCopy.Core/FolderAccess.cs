@@ -5,7 +5,7 @@ namespace NaxCopy.Core;
 
 /// <summary>
 /// Whether the current (normally non-elevated) user may create entries in a folder. Asks Windows for exactly that
-/// right on the folder, so the answer matches what a copy would get — e.g. no for C:\Program Files, where Explorer
+/// right on the folder, so the answer matches what a copy would get: no for C:\Program Files, for example, where Explorer
 /// would ask for administrator permission instead.
 /// </summary>
 public static class FolderAccess

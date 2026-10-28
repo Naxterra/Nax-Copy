@@ -146,6 +146,91 @@ internal static unsafe partial class Win32
         public long ExtentLength;
     }
 
+    public const uint FileReadAttributes = 0x0080;
+    public const uint FileListDirectory = 0x0001;
+    public const uint FileTraverse = 0x0020;
+    public const uint Delete = 0x00010000;
+    public const uint Synchronize = 0x00100000;
+    public const uint ShareAll = 0x7;
+    public const uint OpenExisting = 3;
+    public const uint FlagBackupSemantics = 0x02000000;
+    public const uint FlagOpenReparsePoint = 0x00200000;
+
+    // FILE_INFO_BY_HANDLE_CLASS.FileIdInfo
+    public const int FileIdInfo = 18;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FileIdInformation
+    {
+        public ulong VolumeSerialNumber;
+        public ulong FileIdLow;
+        public ulong FileIdHigh;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle file, int informationClass, void* information, uint size);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", SetLastError = true)]
+    public static partial uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, char* path, uint pathLength, uint flags);
+
+    public const uint VolumeNameDos = 0x0;
+    public const uint VolumeNameGuid = 0x1;
+
+    // Native open relative to a directory handle: the delete engine deletes "name inside this folder object", so a
+    // folder replaced by a junction after planning can't redirect the delete elsewhere.
+    [StructLayout(LayoutKind.Sequential)]
+    public struct UnicodeString
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public char* Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ObjectAttributes
+    {
+        public int Length;
+        public nint RootDirectory;
+        public UnicodeString* ObjectName;
+        public uint Attributes;
+        public nint SecurityDescriptor;
+        public nint SecurityQualityOfService;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct IoStatusBlock
+    {
+        public nint Status;
+        public nint Information;
+    }
+
+    public const uint ObjCaseInsensitive = 0x40;
+    public const uint FileOpen = 1;
+    public const uint FileOpenReparsePointOption = 0x00200000;
+    public const uint FileSynchronousIoNonAlert = 0x20;
+    public const uint FileOpenForBackupIntent = 0x4000;
+
+    [LibraryImport("ntdll.dll")]
+    public static partial int NtCreateFile(out nint fileHandle, uint desiredAccess, ObjectAttributes* objectAttributes, IoStatusBlock* ioStatusBlock,
+        long* allocationSize, uint fileAttributes, uint shareAccess, uint createDisposition, uint createOptions, void* eaBuffer, uint eaLength);
+
+    [LibraryImport("ntdll.dll")]
+    public static partial int RtlNtStatusToDosError(int status);
+
+    public const uint ProcessQueryLimitedInformation = 0x1000;
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    public static partial Microsoft.Win32.SafeHandles.SafeProcessHandle OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenProcessToken(Microsoft.Win32.SafeHandles.SafeProcessHandle process, uint desiredAccess, out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token);
+
     /// <summary>Win32 error code carried by an HRESULT_FROM_WIN32 value, or the HRESULT itself.</summary>
     public static int Win32FromHResult(int hr) => (hr & 0xFFFF0000) == 0x80070000 ? hr & 0xFFFF : hr;
 
