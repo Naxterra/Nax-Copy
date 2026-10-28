@@ -100,7 +100,7 @@
   <data name="SettingsClose.Header" xml:space="preserve"><value>Fenster schließen, wenn alle Aufträge fehlerfrei fertig sind</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>Wenn eine Datei bereits existiert</value></data>
   <data name="SettingsDelete.Header" xml:space="preserve"><value>Endgültiges Löschen von Ordnern im Explorer übernehmen</value></data>
-  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf, Ordner, die zu groß für den Papierkorb sind, und Leeren des Papierkorbs. Löschen in den Papierkorb bleibt beim Explorer. Gilt sofort.</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf und Leeren des Papierkorbs. Löschen in den Papierkorb bleibt beim Explorer, ebenso Ordner, die zu groß für den Papierkorb sind. Gilt sofort.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Speichern</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Einstellungen</value></data>

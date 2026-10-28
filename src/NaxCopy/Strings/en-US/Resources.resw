@@ -100,7 +100,7 @@
   <data name="SettingsClose.Header" xml:space="preserve"><value>Close the window when all jobs finished without errors</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>When a file already exists</value></data>
   <data name="SettingsDelete.Header" xml:space="preserve"><value>Take over permanent deleting of folders in Explorer</value></data>
-  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Shift+Del, folders too big for the Recycle Bin, and emptying the Recycle Bin. Deleting to the Recycle Bin stays with Explorer. Takes effect immediately.</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Shift+Del and emptying the Recycle Bin. Deleting to the Recycle Bin stays with Explorer, and so do folders too big for it. Takes effect immediately.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Settings</value></data>

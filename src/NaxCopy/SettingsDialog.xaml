@@ -25,7 +25,7 @@
 
         <ToggleSwitch x:Name="DeleteSwitch" x:Uid="SettingsDelete" Header="Take over permanent deleting of folders in Explorer" />
         <TextBlock x:Uid="SettingsDeleteHint" Style="{StaticResource HintStyle}" Margin="0,-8,0,0"
-                   Text="Shift+Del, folders too big for the Recycle Bin, and emptying the Recycle Bin. Deleting to the Recycle Bin stays with Explorer." />
+                   Text="Shift+Del and emptying the Recycle Bin. Deleting to the Recycle Bin stays with Explorer, and so do folders too big for it." />
 
         <ComboBox x:Name="ConflictBox" x:Uid="SettingsConflict" Header="When a file already exists" HorizontalAlignment="Stretch" />
 

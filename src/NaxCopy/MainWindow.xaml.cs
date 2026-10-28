@@ -318,10 +318,12 @@ public sealed partial class MainWindow : Window
         var job = row.Job;
         if (job.NeedsElevation)
         {
-            // Nothing ran (UAC was declined): ask again with the same job, in place of this card.
+            // Nothing ran (UAC was declined): ask again with the same job, in place of this card. The stored request
+            // itself, so a delete keeps its folders to remove if empty (review 2026-10-28: rebuilding it from the
+            // sources dropped them, and a retry of only such folders became an empty delete that "succeeded").
             App.Queue.Remove(job);
             _jobs.Remove(row);
-            App.Enqueue(new HandoffRequest(job.Request.Mode, job.Request.Destination, job.Request.Sources));
+            App.Enqueue(job.Request, isRetry: job.IsRetry, confirmedInApp: true); // the user asked for it again on this card
             return;
         }
         if (job.Request.Mode == CopyMode.Delete)

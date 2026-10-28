@@ -205,6 +205,7 @@ public static class JobHistory
             if (handle.IsInvalid)
                 throw new IOException("Could not create the temporary history file.", Marshal.GetLastPInvokeError());
             RandomAccess.Write(handle, kept, 0);
+            RandomAccess.FlushToDisk(handle); // on disk before the rename, so a power loss can't leave an empty history either
             if (!RenameReplacing(handle, Path.GetFullPath(FilePath)))
                 throw new IOException("Could not replace the history file.", Marshal.GetLastPInvokeError());
         }
