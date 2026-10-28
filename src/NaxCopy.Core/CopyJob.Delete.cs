@@ -76,7 +76,7 @@ public sealed unsafe partial class CopyJob
         DeleteBytes = files.Sum(static f => f.Size);
         Progress.State = IsPaused ? JobState.Paused : JobState.Running;
 
-        var workers = Options.Tuning?.SmallFileWorkers ?? DeleteWorkers(request.Sources[0]);
+        var workers = Options.Tuning?.SmallFileWorkers ?? (request.Sources.Count > 0 ? DeleteWorkers(request.Sources[0]) : 1);
         Progress.Copying.Enter(); // the rate of a delete is measured against the time spent deleting
         try
         {

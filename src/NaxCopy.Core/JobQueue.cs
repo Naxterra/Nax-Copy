@@ -85,8 +85,8 @@ public sealed class JobQueue
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         failed = failed.Where(item => !failed.Any(other => IsInside(item, other))).ToList(); // a failed folder covers what failed inside it
         keptFolders.RemoveWhere(folder => failed.Any(other => IsInside(folder, other)));
-        if (failed.Count == 0)
-            return null; // only kept folders: nothing to delete again; their failure stays on the card
+        if (failed.Count == 0 && keptFolders.Count == 0)
+            return null; // with only kept folders left, the retry removes them if they are empty by now, and reports them otherwise
 
         var roots = finished.Request.Sources.Select(static s => Path.GetFullPath(s).TrimEnd('\\')).Concat(finished.Request.RemoveIfEmpty).ToList();
         var parents = new List<string>(keptFolders);

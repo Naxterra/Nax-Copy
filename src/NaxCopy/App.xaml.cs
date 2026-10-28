@@ -48,6 +48,9 @@ public partial class App : Application
         {
             Dispatcher = DispatcherQueue.GetForCurrentThread();
             var arguments = Environment.GetCommandLineArgs().Skip(1).ToList();
+            // Every instance, the elevated ones too: each writes this user's data folder (or its administrator's).
+            if (InstalledHere())
+                AppDomain.CurrentDomain.ProcessExit += static (_, _) => RemoveUserDataIfUninstalled();
 
             if (arguments.Contains(ElevatedJob.Switch))
             {
@@ -90,8 +93,6 @@ public partial class App : Application
                 return;
             }
             _instance = this;
-            if (!IsElevated && InstalledHere())
-                AppDomain.CurrentDomain.ProcessExit += static (_, _) => RemoveUserDataIfUninstalled();
 
             Queue.QueuePerDisk = Settings.QueuePerDisk;
             Window = new MainWindow();
@@ -508,6 +509,7 @@ public partial class App : Application
                 if (key?.GetValue("InstallFolder") is not null || key?.GetValue("AppPath") is not null)
                     return; // still installed (or an upgrade is in progress)
             }
+            JobHistory.Stop(); // an entry still being written finishes first, and none follows
             if (Directory.Exists(SettingsStore.DataDirectory))
                 Directory.Delete(SettingsStore.DataDirectory, recursive: true);
             Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\NaxCopy", throwOnMissingSubKey: false);

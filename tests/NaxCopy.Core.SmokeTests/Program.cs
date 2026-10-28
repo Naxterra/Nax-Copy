@@ -627,6 +627,19 @@ try
     Check(sharedLines.Length == 400 && sharedEntries.Count == 400 && sharedEntries.Select(static e => e.Sources[0]).Distinct().Count() == 400,
         $"history: two processes appending at the same time give every entry exactly once, with no broken line ({sharedLines.Length} lines, {sharedEntries.Count} read)");
 
+    // Trimming keeps the newest entries, through a temporary file and one rename (no mix of old and new after a crash)
+    var bigHistory = Path.Combine(root, "big-history.jsonl");
+    JobHistory.FilePath = bigHistory;
+    var bulkyFailures = Enumerable.Range(0, 20).Select(static i => new HistoryFailure($@"C:\some\folder\file{i}.txt", new string('m', 200))).ToList();
+    for (var i = 0; i < 1300; i++)
+        JobHistory.Append(new HistoryEntry(DateTimeOffset.Now, CopyMode.Copy, JobState.Failed, false, "dst", [$"entry-{i}"], 1, 0, 0, 20, 0, 0, 0.1, bulkyFailures));
+    var trimmed = JobHistory.Load(5000);
+    var trimmedLines = File.ReadAllLines(bigHistory);
+    JobHistory.FilePath = historyPath;
+    Check(trimmedLines.Length < 1300 && trimmed.Count == trimmedLines.Length && trimmed[0].Sources[0] == "entry-1299"
+          && !Directory.EnumerateFiles(root, "big-history.jsonl.*.tmp").Any(),
+        $"history: trimming keeps the newest entries whole and leaves no temporary file ({trimmedLines.Length} lines kept)");
+
     // Settings export and import
     var transferDir = Path.Combine(root, "settings-transfer");
     Directory.CreateDirectory(transferDir);
@@ -870,6 +883,27 @@ try
     Check(keptRequest is not null && !keptRequest.Sources.Contains(keptByExplorer, StringComparer.OrdinalIgnoreCase) && keptRequest.RemoveIfEmpty.Contains(keptByExplorer)
           && File.Exists(Path.Combine(keptByExplorer, "keep.txt")) && !Directory.Exists(Path.Combine(keptByExplorer, "a")),
         $"delete retry: a folder left with other content is only removed if empty, and that content stays ({string.Join(", ", keptRequest?.Sources ?? [])})");
+
+    // Review 2026-10-28: with nothing but such a folder left, "Retry" did nothing, even after the user cleared it
+    var onlyKept = Path.Combine(root, "delete-retry-only-kept");
+    Directory.CreateDirectory(Path.Combine(onlyKept, "a"));
+    File.WriteAllText(Path.Combine(onlyKept, "keep.txt"), "not selected");
+    File.WriteAllText(Path.Combine(onlyKept, "a", "x.txt"), "x");
+    var onlyKeptJob = queueForDelete.Enqueue(new CopyRequest([Path.Combine(onlyKept, "a")], onlyKept, CopyMode.Delete),
+        new CopyOptions { ExplorerIdleTimeout = TimeSpan.FromSeconds(1) });
+    await onlyKeptJob.Completion!;
+    for (var i = 0; i < 50 && !onlyKeptJob.IsFinished; i++)
+        await Task.Delay(50);
+    File.Delete(Path.Combine(onlyKept, "keep.txt")); // the user clears what was left
+    var onlyKeptRetry = queueForDelete.EnqueueRetry(onlyKeptJob, new CopyOptions());
+    if (onlyKeptRetry is not null)
+    {
+        await onlyKeptRetry.Completion!;
+        for (var i = 0; i < 50 && !onlyKeptRetry.IsFinished; i++)
+            await Task.Delay(50);
+    }
+    Check(onlyKeptJob.Result is { Failures: [{ Kind: FailureKind.FolderLeftByExplorer }] } && onlyKeptRetry is { Request.Sources.Count: 0, Result.Failures.Count: 0 } && !Directory.Exists(onlyKept),
+        "delete retry: a retry of nothing but a folder left with other content removes it once the user has emptied it");
     File.Delete(Path.Combine(retryScope, "inner", "new.txt"));
 
     // Review 2026-10-17: a folder that can't be read was skipped silently and showed up as its parent's "not empty"

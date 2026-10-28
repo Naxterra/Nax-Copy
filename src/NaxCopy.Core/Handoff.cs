@@ -120,23 +120,36 @@ public static class HandoffProtocol
         timeoutSource.CancelAfter(timeout);
         try
         {
-            await using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
-            await pipe.ConnectAsync(timeoutSource.Token);
-            if (!ServerIsCurrentUser(pipe))
-                return false;
-            await pipe.WriteAsync(Serialize(request with { ConfirmsAnswer = true }), timeoutSource.Token);
-            var ack = new byte[1];
-            if (await pipe.ReadAsync(ack, timeoutSource.Token) != 1 || ack[0] != 1)
-                return false;
-            // "I have the answer": only now may the server act on the request.
-            await pipe.WriteAsync(new byte[] { 1 }, timeoutSource.Token);
-            await pipe.FlushAsync(timeoutSource.Token);
-            return true;
+            // A Nax-Copy up to 0.1.13 (still running after an update) doesn't know the confirmation and closes the pipe
+            // without an answer; it then gets the request once more in the old form (review 2026-10-28).
+            return await SendOnceAsync(request, confirm: true, timeoutSource.Token) ?? await SendOnceAsync(request, confirm: false, timeoutSource.Token) == true;
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException or UnauthorizedAccessException)
         {
             return false;
         }
+    }
+
+    /// <summary>True when accepted, false when refused, null when the server closed without any answer.</summary>
+    private static async Task<bool?> SendOnceAsync(HandoffRequest request, bool confirm, CancellationToken cancellationToken)
+    {
+        await using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        await pipe.ConnectAsync(cancellationToken);
+        if (!ServerIsCurrentUser(pipe))
+            return false;
+        await pipe.WriteAsync(Serialize(request with { ConfirmsAnswer = confirm }), cancellationToken);
+        var ack = new byte[1];
+        if (await pipe.ReadAsync(ack, cancellationToken) != 1)
+            return null;
+        if (ack[0] != 1)
+            return false;
+        if (confirm)
+        {
+            // "I have the answer": only now may the server act on the request.
+            await pipe.WriteAsync(new byte[] { 1 }, cancellationToken);
+            await pipe.FlushAsync(cancellationToken);
+        }
+        return true;
     }
 
     internal static bool ServerIsCurrentUser(NamedPipeClientStream pipe)

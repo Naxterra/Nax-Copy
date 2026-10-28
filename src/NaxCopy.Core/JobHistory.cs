@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -63,13 +64,16 @@ public static class JobHistory
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, Json) + "\n");
         lock (Gate)
         {
+            if (_stopped)
+                return;
             for (var attempt = 0; ; attempt++)
             {
                 FileStream stream;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                    stream = new FileStream(FilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+                    // Read sharing for the history list; delete sharing so that Trim can rename its file over this one.
+                    stream = new FileStream(FilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
                 }
                 catch (IOException) when (attempt < 40)
                 {
@@ -90,7 +94,7 @@ public static class JobHistory
                         if (stream.Length > TrimAboveBytes)
                             Trim(stream);
                     }
-                    catch (IOException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // Disk full or the like: the line or the trim is lost, but never written twice.
                     }
@@ -132,6 +136,40 @@ public static class JobHistory
         return entries;
     }
 
+    private static bool _stopped;
+
+    /// <summary>
+    /// Waits for an append in progress and lets no further one write: used before the app removes its data folder
+    /// after an uninstall, so that no entry recreates the folder afterwards (review 2026-10-28).
+    /// </summary>
+    public static void Stop()
+    {
+        lock (Gate)
+            _stopped = true;
+    }
+
+    /// <summary>
+    /// FileRenameInfoEx with REPLACE_IF_EXISTS and POSIX_SEMANTICS: the open file is renamed over the target in one
+    /// step, even while the target is open with delete sharing (Windows 10 1809+, NTFS).
+    /// </summary>
+    private static unsafe bool RenameReplacing(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string target)
+    {
+        const int fileRenameInfoEx = 22;
+        const uint replaceIfExists = 0x1, posixSemantics = 0x2;
+        var nameBytes = (target.Length + 1) * sizeof(char);
+        var size = 20 + nameBytes; // Flags (4), padding (4), RootDirectory (8), FileNameLength (4), FileName
+        var buffer = new byte[size];
+        fixed (byte* pointer = buffer)
+        {
+            *(uint*)pointer = replaceIfExists | posixSemantics;
+            *(nint*)(pointer + 8) = 0;
+            *(uint*)(pointer + 16) = (uint)(target.Length * sizeof(char));
+            fixed (char* name = target)
+                Buffer.MemoryCopy(name, pointer + 20, nameBytes, target.Length * sizeof(char));
+            return Native.Win32.SetFileInformationByHandle(handle, fileRenameInfoEx, pointer, (uint)size);
+        }
+    }
+
     public static void Clear()
     {
         lock (Gate)
@@ -147,16 +185,39 @@ public static class JobHistory
         }
     }
 
-    /// <summary>Keeps the newest <see cref="MaxEntries"/> lines, in place through the handle that holds the file.</summary>
+    /// <summary>
+    /// Keeps the newest <see cref="MaxEntries"/> lines. They are read through the handle that holds the file, so no
+    /// other writer can add a line meanwhile, written to a temporary file and renamed over the history in one step,
+    /// so a crash leaves either the old or the new file and never a mix (review 2026-10-28).
+    /// </summary>
     private static void Trim(FileStream stream)
     {
         stream.Seek(0, SeekOrigin.Begin);
         var text = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true).ReadToEnd();
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var kept = Encoding.UTF8.GetBytes(string.Concat(lines.Skip(Math.Max(0, lines.Length - MaxEntries)).Select(static l => l + "\n")));
-        stream.Seek(0, SeekOrigin.Begin);
-        stream.Write(kept);
-        stream.SetLength(kept.Length);
-        stream.Flush();
+        var temporary = $"{FilePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            var kept = Encoding.UTF8.GetBytes(string.Concat(lines.Skip(Math.Max(0, lines.Length - MaxEntries)).Select(static l => l + "\n")));
+            // A POSIX rename: a plain rename can't replace a file that is still open, and this one is (it is the lock).
+            using var handle = Native.Win32.CreateFile(Native.Win32.Extended(temporary), 0x40000000 /* GENERIC_WRITE */ | Native.Win32.Delete, 0, 0,
+                2 /* CREATE_ALWAYS */, 0, 0);
+            if (handle.IsInvalid)
+                throw new IOException("Could not create the temporary history file.", Marshal.GetLastPInvokeError());
+            RandomAccess.Write(handle, kept, 0);
+            if (!RenameReplacing(handle, Path.GetFullPath(FilePath)))
+                throw new IOException("Could not replace the history file.", Marshal.GetLastPInvokeError());
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temporary); // only left when writing or renaming failed
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A leftover temporary file is harmless.
+            }
+        }
     }
 }

@@ -89,7 +89,9 @@ public static unsafe class ElevatedJob
                 ? payload.Destination.Length == 0 || Path.IsPathFullyQualified(payload.Destination)
                 : payload is not null && Path.IsPathFullyQualified(payload.Destination);
             var removeIfEmpty = payload?.RemoveIfEmpty ?? [];
-            return payload is null || payload.Sources.Count == 0 || !destinationValid || !payload.Sources.All(Path.IsPathFullyQualified)
+            // A delete retry may consist only of folders to remove if empty (review 2026-10-28).
+            return payload is null || (payload.Sources.Count == 0 && !(payload.Mode == CopyMode.Delete && removeIfEmpty.Count > 0))
+                    || !destinationValid || !payload.Sources.All(Path.IsPathFullyQualified)
                     || !removeIfEmpty.All(Path.IsPathFullyQualified) || (removeIfEmpty.Count > 0 && payload.Mode != CopyMode.Delete)
                 ? null
                 : new CopyRequest(payload.Sources, payload.Destination, payload.Mode) { RemoveIfEmpty = removeIfEmpty };

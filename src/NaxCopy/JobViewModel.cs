@@ -43,14 +43,17 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         if (isDelete)
         {
             // "Delete 402,599 items (443 GB) from D:\Data", like Explorer names the folder it deletes from.
+            // A delete retry can consist only of folders to remove if empty.
+            var items = Job.Request.Sources.Count > 0 ? Job.Request.Sources : Job.Request.RemoveIfEmpty;
+            var first = items.FirstOrDefault() ?? "";
             var from = Job.Request.Destination.Length > 0
                 ? Job.Request.Destination
-                : Path.GetDirectoryName(Job.Request.Sources[0].TrimEnd('\\')) ?? Job.Request.Sources[0];
-            if (CopyJob.RecycleBinRecord(Job.Request.Sources[0]) is not null)
-                from = L.Format("FromRecycleBin", Path.GetPathRoot(Job.Request.Sources[0])?.TrimEnd('\\'));
+                : Path.GetDirectoryName(first.TrimEnd('\\')) ?? first;
+            if (first.Length > 0 && CopyJob.RecycleBinRecord(first) is not null)
+                from = L.Format("FromRecycleBin", Path.GetPathRoot(first)?.TrimEnd('\\'));
             Title = p.TotalFiles > 0
                 ? L.Plural("TitleDeleteCount", p.TotalFiles, N(p.TotalFiles), ByteFormat.Format(Job.Job.DeleteBytes), from)
-                : L.Plural("TitleDelete", Job.Request.Sources.Count, N(Job.Request.Sources.Count), from);
+                : L.Plural("TitleDelete", items.Count, N(items.Count), from);
         }
         else
         {

@@ -15,7 +15,8 @@ param(
     [switch]$SkipTests,
     # A folder on another fixed NTFS drive for the cross-drive tests. Without it, the first such drive is used, and the
     # build fails when there is none: a release must not skip the moves between drives.
-    [string]$SecondVolume
+    [string]$SecondVolume,
+    [switch]$AllowDirty
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,7 +57,12 @@ try {
 
     # The file version gets a fourth part, the number of commits: Windows Installer keeps a file of the same version,
     # so a rebuilt package of the same release left the old binaries in place (review 2026-10-28).
-    $commits = [int](git -C $workspaceRoot rev-list --count HEAD 2>$null)
+    # Only a committed state gets a release version: two builds of one commit with different uncommitted changes would
+    # share the number. -AllowDirty is for local experiments only.
+    $commitCount = git -C $workspaceRoot rev-list --count HEAD 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $commitCount) { throw 'git could not count the commits; the build needs them for the file version.' }
+    if (-not $AllowDirty -and (git -C $workspaceRoot status --porcelain)) { throw 'The working tree has uncommitted changes. Commit first, or pass -AllowDirty.' }
+    $commits = [int]$commitCount
     $fileVersion = "$Version.$commits"
 
     Reset-Directory $publishDirectory
@@ -66,7 +72,7 @@ try {
     & dotnet publish $cliProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -p:FileVersion=$fileVersion -o $publishDirectory
     if ($LASTEXITCODE -ne 0) { throw 'CLI publish failed.' }
 
-    & (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell | Out-Null
+    & (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell -Version $fileVersion | Out-Null
     Copy-Item (Join-Path $workspaceRoot 'shellext\handler\bin\NaxCopyShell.dll') $publishDirectory
     foreach ($required in 'Nax-Copy.exe', 'nxcopy.exe', 'NaxCopyShell.dll') {
         if (-not (Test-Path (Join-Path $publishDirectory $required))) { throw "$required missing in $publishDirectory" }

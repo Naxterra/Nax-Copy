@@ -55,7 +55,7 @@ public static class FolderAccess
     /// </summary>
     public static bool NeedsElevation(CopyRequest request) =>
         request.Mode == CopyMode.Delete
-            ? request.Sources.Any(static source => Path.Exists(source) && !CanDelete(source))
+            ? request.Sources.Concat(request.RemoveIfEmpty).Any(static source => Path.Exists(source) && !CanDelete(source))
             : !CanCreateIn(request.Destination)
         || (request.Mode == CopyMode.Move && request.Sources.Any(static source => !CanDelete(source)));
 }

@@ -14,8 +14,9 @@
 //   - Shift+Del: the top folders arrive without FOF_ALLOWUNDO -> taken over.
 //   - Recycle Bin: the top folders arrive with FOF_ALLOWUNDO and nothing below them -> left to Explorer (undo stays).
 //   - Too big for the Recycle Bin: the top folder arrives with FOF_ALLOWUNDO *before* Explorer asks; after "Yes" its
-//     subfolders arrive (Explorer recursing = deleting permanently), after "No" nothing. Those subfolders are taken
-//     over; Explorer deletes the folder's own files and leaves the folder, which Nax-Copy removes once it is empty.
+//     subfolders arrive (Explorer recursing = deleting permanently), still with FOF_ALLOWUNDO, after "No" nothing.
+//     Up to 0.1.13 those subfolders were taken over. Since 0.1.14 they stay with Explorer: a folder and its own
+//     subfolder selected together and recycled look the same, and taking that over would delete it permanently.
 //   - Recycle Bin (delete an item there, or "Empty Recycle Bin"): each item's content folder X:\$RECYCLE.BIN\<SID>\$R…
 //     arrives without FOF_ALLOWUNDO -> taken over; Nax-Copy also deletes its $I… record. Declined, Explorer keeps both.
 // The shell never calls copy hooks for files, so files always stay with Explorer there.
@@ -530,7 +531,6 @@ struct KeptFolder
     FileIdentity identity;
     ULONGLONG kept;
     std::shared_ptr<void> thread; // SYNCHRONIZE handle on operation.thread; keeps its ID from being reused
-    bool recursionSeen = false;   // a folder below it was already accepted as Explorer recursing (see RecursionConfirmed)
 
     bool Alive(ULONGLONG now) const
     {
@@ -574,29 +574,6 @@ std::wstring KeptFolderAbove(const Operation& operation, const std::wstring& pat
         if (kept.path.size() > deepest.size() && kept.identity == IdentityOf(kept.path))
             deepest = kept.path;
     return deepest;
-}
-
-// Explorer recursing into a kept folder (too big for the Recycle Bin) happens only after it asked the user whether to
-// delete permanently, so the first folder below it arrives at least that question's answer later. Folders that come
-// right after a kept one without such a pause are other items of the same selection (a folder and its own subfolder
-// both selected, review 2026-10-28) and stay recycled. An answer faster than this only leaves the delete to Explorer.
-static const ULONGLONG RecursionPauseMs = 500;
-
-bool RecursionConfirmed(const Operation& operation, const std::wstring& above)
-{
-    bool confirmed = false;
-    ULONGLONG now = GetTickCount64();
-    AcquireSRWLockExclusive(&g_deleteLock);
-    for (auto& kept : g_kept)
-    {
-        if (!(kept.operation == operation) || CompareStringOrdinal(kept.path.c_str(), -1, above.c_str(), -1, TRUE) != CSTR_EQUAL)
-            continue;
-        if (!kept.recursionSeen && now - kept.kept >= RecursionPauseMs)
-            kept.recursionSeen = true;
-        confirmed = confirmed || kept.recursionSeen;
-    }
-    ReleaseSRWLockExclusive(&g_deleteLock);
-    return confirmed;
 }
 
 void Keep(const Operation& operation, const std::wstring& path)
@@ -696,8 +673,11 @@ UINT DecideDelete(HWND window, UINT flags, const wchar_t* source, DWORD attribut
     std::wstring above = KeptFolderAbove(operation, path);
     if (above.empty())
         ForgetOperation(operation);
-    // Explorer recurses only when it deletes permanently, and only after asking (RecursionConfirmed).
-    bool recycling = (flags & FOF_ALLOWUNDO) && (above.empty() || !RecursionConfirmed(operation, above));
+    // Anything that may go to the Recycle Bin (FOF_ALLOWUNDO) stays with Explorer, even below a folder kept in this
+    // operation. Explorer recursing into a folder too big for the bin sends its subfolders with the same flag as a
+    // folder and its own subfolder selected together and recycled, and no signal tells the two apart (neither the
+    // flags nor the time, review 2026-10-28). Such a folder is then deleted by Explorer itself, slower but never wrong.
+    bool recycling = (flags & FOF_ALLOWUNDO) != 0;
     bool folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
     // Inside the Recycle Bin only whole items, never something within one.
     bool inRecycleBin = StrStrIW(path.c_str(), L"\\$Recycle.Bin\\") != nullptr;
