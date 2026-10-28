@@ -12,6 +12,7 @@
   <data name="CloseRunningConfirm" xml:space="preserve"><value>Aufträge abbrechen und schließen</value></data>
   <data name="CloseRunningKeep" xml:space="preserve"><value>Weiterlaufen lassen</value></data>
   <data name="CloseRunningTitle" xml:space="preserve"><value>Es laufen noch Aufträge</value></data>
+  <data name="CommandLineRefused" xml:space="preserve"><value>Nax-Copy hat nichts gemacht: Die Befehlszeile braucht vollständige Pfade, zum Beispiel „Nax-Copy.exe delete D:\Ordner“.</value></data>
   <data name="ConflictApplyToAll" xml:space="preserve"><value>Für alle Konflikte in diesem Auftrag</value></data>
   <data name="ConflictBody" xml:space="preserve"><value>Im Ziel gibt es bereits eine Datei „{0}“.</value></data>
   <data name="ConflictKeepBoth" xml:space="preserve"><value>Beide behalten</value></data>
@@ -52,9 +53,13 @@
   <data name="FailFolderReplacesFile" xml:space="preserve"><value>Ein Ordner kann keine vorhandene Datei ersetzen.</value></data>
   <data name="FailIntoItself" xml:space="preserve"><value>Ein Ordner kann nicht in sich selbst kopiert oder verschoben werden.</value></data>
   <data name="FailLinkNotMoved" xml:space="preserve"><value>Das ist eine Verknüpfung auf {0}. Verknüpfungen werden nur innerhalb eines Laufwerks verschoben, deshalb wurde nichts kopiert oder gelöscht.</value></data>
+  <data name="FailLinkSkipped" xml:space="preserve"><value>Das ist eine Verknüpfung auf {0}. Verknüpfungen innerhalb eines Ordners werden nicht verfolgt, deshalb wurde sie nicht kopiert.</value></data>
   <data name="FailNoSpace" xml:space="preserve"><value>Es ist nicht genug Platz frei: {0} werden gebraucht, aber nur {1} sind frei.</value></data>
+  <data name="FailNotFullPath" xml:space="preserve"><value>Das ist kein vollständiger Pfad (zum Beispiel „D:“ statt „D:\Ordner“), deshalb wurde damit nichts gemacht.</value></data>
   <data name="FailPartialAfterLostDrive" xml:space="preserve"><value>Als das Laufwerk zurückkam, lag am Ziel eine andere Datei: eine unvollständige Kopie des unterbrochenen Versuchs oder eine fremde Datei. Es wurde nichts ersetzt. Prüfen Sie die Datei und wiederholen Sie den Auftrag.</value></data>
   <data name="FailSameFile" xml:space="preserve"><value>Quelle und Ziel sind dieselbe Datei unter zwei Pfaden, deshalb wurde nichts geändert.</value></data>
+  <data name="FailSourceFolderLeft" xml:space="preserve"><value>Dieser Quellordner wurde nicht entfernt, weil er noch Inhalt hat, der nicht zum Verschieben gehörte.</value></data>
+  <data name="FailSourceFolderNotRemoved" xml:space="preserve"><value>Dieser Quellordner konnte nach dem Verschieben nicht entfernt werden: {0}</value></data>
   <data name="FailSourceGone" xml:space="preserve"><value>Das Original ist nicht mehr vorhanden.</value></data>
   <data name="FailSourceNotDeleted" xml:space="preserve"><value>Kopiert und geprüft, aber das Original konnte nicht gelöscht werden: {0}</value></data>
   <data name="FailVerifyError" xml:space="preserve"><value>Die Kopie konnte nicht geprüft werden, deshalb wurde das Original behalten: {0}</value></data>

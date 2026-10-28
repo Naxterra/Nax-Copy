@@ -579,15 +579,34 @@ try
     Check(Refused("""{"Format":"Nax-Copy settings","Version":2,"Verify":true}""") == SettingsImportError.NewerVersion
           && Refused("""{"Format":"Nax-Copy settings","Verify":true}""") == SettingsImportError.NoVersion,
         "settings: a file from a newer Nax-Copy or without a version is refused, not half applied");
-    Check(Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":"DeleteEverything"}""") == SettingsImportError.NotSettings
+    Check(Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":"DeleteEverything"}""") == SettingsImportError.UnknownConflictPolicy
           && Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":7}""") == SettingsImportError.NotSettings
           && Refused("""{"Format":"Nax-Copy settings","Version":1,"Language":"xx-XX"}""") == SettingsImportError.UnknownLanguage,
         "settings: an unknown conflict choice or language refuses the whole file");
+    // Review 2026-10-28: "Skip, Overwrite" became "replace if newer", and misspelled or doubled properties were ignored
+    Check(Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":"Skip, Overwrite"}""") == SettingsImportError.UnknownConflictPolicy
+          && Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":"overwrite"}""") == SettingsImportError.UnknownConflictPolicy,
+        "settings: a combined or wrongly written conflict choice is refused, not read as another policy");
+    Check(Refused("""{"Format":"Nax-Copy settings","Version":1,"verify":true}""") == SettingsImportError.NotSettings
+          && Refused("""{"Format":"Nax-Copy settings","Version":1,"Evil":1}""") == SettingsImportError.NotSettings
+          && Refused("""{"Format":"Nax-Copy settings","Version":1,"Verify":true,"Verify":false}""") == SettingsImportError.NotSettings,
+        "settings: a misspelled, unknown or doubled property refuses the file instead of being ignored");
+    Check(Refused("""{"Format":"Nax-Copy settings","Version":1.0}""") == SettingsImportError.NoVersion
+          && Refused("""{"Format":"Nax-Copy settings","Version":2,"SomethingNew":true}""") == SettingsImportError.NewerVersion,
+        "settings: a version that isn't a whole number is no version, and a newer file is reported as newer even with new properties");
     var hugeFile = Path.Combine(transferDir, "huge.json");
     File.WriteAllText(hugeFile, new string(' ', 100_000));
     SettingsImportError? hugeError = null;
     try { SettingsTransfer.Import(hugeFile, dialogShows); } catch (SettingsImportException ex) { hugeError = ex.Error; }
     Check(hugeError == SettingsImportError.TooLarge, "settings: a file far larger than an export is refused unread");
+
+    // Review 2026-10-28: "Nax-Copy.exe delete D:" deleted the content of the current folder on D:
+    Check(PathNames.IsDriveRelative("D:") && PathNames.IsDriveRelative("D:folder") && !PathNames.IsDriveRelative(@"D:\folder") && !PathNames.IsDriveRelative(@"\\server\share"),
+        "paths: \"D:\" and \"D:folder\" count as relative to an invisible current folder, \"D:\\folder\" doesn't");
+    var driveRelativeSource = Path.GetPathRoot(root)![..2] + "NaxCopySmokeDoesNotMatter";
+    result = await Run(new CopyRequest([driveRelativeSource], Path.Combine(root, "drive-relative-dst"), CopyMode.Copy));
+    Check(result.Failures.Count == 1 && result.Failures[0].Kind == FailureKind.NotFullPath && (!Directory.Exists(Path.Combine(root, "drive-relative-dst")) || !Directory.EnumerateFileSystemEntries(Path.Combine(root, "drive-relative-dst")).Any()),
+        "paths: a copy from a drive-relative path is refused and copies nothing");
 
     // 2026-10-22: a PDF the browser still held was taken for "needs administrator rights" (UAC prompt), and the
     // elevated move then failed to delete it after one second of retries.
@@ -837,6 +856,48 @@ try
         result = await Run(new CopyRequest([junction], Path.Combine(otherRoot, "junction-moved"), CopyMode.Move));
         Check(result.Failures.Count == 0 && new DirectoryInfo(Path.Combine(otherRoot, "junction-moved", "a-junction")).LinkTarget is not null && File.Exists(Path.Combine(linkTarget, "precious.txt")),
             "move of a junction within its drive moves the link itself");
+
+        // Review 2026-10-28: a junction inside a moved folder was skipped as a note, and the card said "done"
+        var withLink = Path.Combine(otherRoot, "with-link");
+        Directory.CreateDirectory(withLink);
+        File.WriteAllText(Path.Combine(withLink, "data.txt"), "moved");
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{Path.Combine(withLink, "inner-link")}\" \"{linkTarget}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+        result = await Run(new CopyRequest([withLink], Path.Combine(root, "with-link-dst"), CopyMode.Move));
+        Check(result.Failures.Count == 1 && result.Failures[0].Kind == FailureKind.LinkSkipped && Directory.Exists(Path.Combine(withLink, "inner-link"))
+              && File.Exists(Path.Combine(root, "with-link-dst", "with-link", "data.txt")) && File.Exists(Path.Combine(linkTarget, "precious.txt")),
+            $"move of a folder with a junction inside reports the junction as not copied instead of finishing cleanly ({result.Failures.Count} failures)");
+
+        // Review 2026-10-28: a file the user skipped kept its source folder, which then counted as foreign content
+        var skipSource = Path.Combine(otherRoot, "skip-src");
+        Directory.CreateDirectory(skipSource);
+        File.WriteAllText(Path.Combine(skipSource, "moves.txt"), "moves");
+        File.WriteAllText(Path.Combine(skipSource, "stays.txt"), "stays");
+        Directory.CreateDirectory(Path.Combine(root, "skip-dst", "skip-src"));
+        File.WriteAllText(Path.Combine(root, "skip-dst", "skip-src", "stays.txt"), "already there");
+        result = await Run(new CopyRequest([skipSource], Path.Combine(root, "skip-dst"), CopyMode.Move), new CopyOptions { Conflict = ConflictPolicy.Skip });
+        var addedLater = Path.Combine(otherRoot, "added-src");
+        Directory.CreateDirectory(addedLater);
+        File.WriteAllText(Path.Combine(addedLater, "planned.txt"), "planned");
+        var addedPlan = CopyPlanner.Plan(new CopyRequest([addedLater], Path.Combine(root, "added-dst"), CopyMode.Move));
+        File.WriteAllText(Path.Combine(addedLater, "added-meanwhile.txt"), "not part of the move");
+        var addedResult = await new CopyJob(addedPlan).RunAsync();
+        Check(result.Failures.Count == 0 && result.FilesSkipped == 1 && File.Exists(Path.Combine(skipSource, "stays.txt")) && !File.Exists(Path.Combine(skipSource, "moves.txt"))
+              && addedResult.Failures.Count == 1 && addedResult.Failures[0].Kind == FailureKind.SourceFolderLeft && File.Exists(Path.Combine(addedLater, "added-meanwhile.txt")),
+            $"move: a source folder kept by a skipped file is no error, one kept by a file added meanwhile is ({result.Failures.Count} and {addedResult.Failures.Count} failures)");
+
+        // Review 2026-10-28: originals were deleted by path, so a folder swapped for a junction after planning
+        // redirected the delete. The swap is simulated by a planned identity that belongs to another folder.
+        var swapSource = Path.Combine(otherRoot, "swap-src");
+        var swapOutside = Path.Combine(otherRoot, "swap-outside");
+        Directory.CreateDirectory(swapSource);
+        Directory.CreateDirectory(swapOutside);
+        File.WriteAllText(Path.Combine(swapSource, "file.txt"), "the original");
+        var swapPlan = CopyPlanner.Plan(new CopyRequest([Path.Combine(swapSource, "file.txt")], Path.Combine(root, "swap-dst"), CopyMode.Move));
+        swapPlan.SourceFolders[swapSource] = FileIdentity.Of(swapOutside)!.Value;
+        result = await new CopyJob(swapPlan).RunAsync();
+        Check(File.Exists(Path.Combine(swapSource, "file.txt")) && File.Exists(Path.Combine(root, "swap-dst", "file.txt"))
+              && result.Failures.Count == 1 && result.Failures[0].Kind == FailureKind.SourceNotDeleted,
+            $"move: an original whose folder is no longer the planned one is not deleted ({result.Failures.FirstOrDefault()?.Message})");
 
         // Review 2026-10-17: rename-or-copy came from the first item; a C: item in a move to D: failed with error 17
         var mixedC = Path.Combine(root, "mixed-c.txt");

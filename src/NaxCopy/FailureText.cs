@@ -29,6 +29,10 @@ public static class FailureText
             FailureKind.SameFile => L.Get("FailSameFile"),
             FailureKind.FolderChanged => L.Get("FailFolderChanged"),
             FailureKind.PartialAfterLostDrive => L.Get("FailPartialAfterLostDrive"),
+            FailureKind.LinkSkipped => L.Format("FailLinkSkipped", failure.Detail ?? ""),
+            FailureKind.NotFullPath => L.Get("FailNotFullPath"),
+            FailureKind.SourceFolderLeft when failure.ErrorCode == 0 => L.Get("FailSourceFolderLeft"),
+            FailureKind.SourceFolderLeft => L.Format("FailSourceFolderNotRemoved", detail),
             FailureKind.NoSpace when failure.Detail?.Split('|') is [var needed, var free]
                 && long.TryParse(needed, CultureInfo.InvariantCulture, out var neededBytes) && long.TryParse(free, CultureInfo.InvariantCulture, out var freeBytes)
                 => L.Format("FailNoSpace", ByteFormat.Format(neededBytes), ByteFormat.Format(freeBytes)),

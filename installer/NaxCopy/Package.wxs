@@ -163,7 +163,7 @@
     <!--
       WixUI_InstallDir (WiX 6.0.2, src/ext/UI/wixlib/WixUI_InstallDir.wxs) without the FilesInUse and MsiRMFilesInUse
       dialogs. Without an authored FilesInUse dialog, InstallValidate continues silently and files in use are replaced
-      at restart. Welcome → License → Destination folder → Install, as before.
+      at restart. The pages are Welcome, License, Destination folder and Install, as before.
     -->
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
     <UI Id="NaxCopy_InstallDir">

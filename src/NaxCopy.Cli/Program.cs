@@ -140,7 +140,15 @@ static async Task<int> RunDelete(string[] args)
         {
             case "--quiet": quiet = true; break;
             case "--threads": options.Tuning = new CopyTuning(int.Parse(args[++i]), 1, CopyTuning.DefaultLargeFileThreshold, false); break;
-            default: paths.Add(Path.GetFullPath(args[i])); break;
+            default:
+                // "D:" would mean the current folder on D:, which nobody sees; a full path or one relative to the shown folder is fine.
+                if (PathNames.IsDriveRelative(args[i]))
+                {
+                    Console.Error.WriteLine($"Refused \"{args[i]}\": give the full path (for example D:\\folder).");
+                    return 2;
+                }
+                paths.Add(Path.GetFullPath(args[i]));
+                break;
         }
     }
     if (paths.Count == 0)

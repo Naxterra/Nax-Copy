@@ -35,7 +35,7 @@ public static class SettingsTransfer
     {
         public string? Format { get; set; }
         public int? Version { get; set; }
-        public ConflictPolicy? DefaultConflict { get; set; }
+        public string? DefaultConflict { get; set; }
         public bool? Verify { get; set; }
         public bool? QueuePerDisk { get; set; }
         public bool? CloseWhenDone { get; set; }
@@ -44,17 +44,23 @@ public static class SettingsTransfer
         public bool? DeleteIntegration { get; set; }
     }
 
+    /// <summary>
+    /// Strict on purpose (review 2026-10-28): names must match exactly, an unknown or misspelled property refuses the
+    /// file instead of being ignored, a property may appear only once, and the conflict choice is one exact name (the
+    /// enum converter turned "Skip, Overwrite" into "replace if newer").
+    /// </summary>
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
     };
 
     public static string Serialize(SettingsSnapshot snapshot) => JsonSerializer.Serialize(new FileData
     {
         Format = Format,
         Version = Version,
-        DefaultConflict = snapshot.Settings.DefaultConflict,
+        DefaultConflict = snapshot.Settings.DefaultConflict.ToString(),
         Verify = snapshot.Settings.Verify,
         QueuePerDisk = snapshot.Settings.QueuePerDisk,
         CloseWhenDone = snapshot.Settings.CloseWhenDone,
@@ -66,6 +72,26 @@ public static class SettingsTransfer
     /// <summary>The imported settings on top of <paramref name="current"/>. Throws <see cref="SettingsImportException"/> with the reason.</summary>
     public static SettingsSnapshot Parse(string json, SettingsSnapshot current)
     {
+        // Format and version first, so a file from a newer Nax-Copy (with properties this one doesn't know) is
+        // reported as newer, not as "not a settings file".
+        try
+        {
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Format", out var format)
+                || format.ValueKind != JsonValueKind.String || format.GetString() != Format)
+                throw new SettingsImportException(SettingsImportError.NotSettings);
+            if (!root.TryGetProperty("Version", out var versionElement) || versionElement.ValueKind != JsonValueKind.Number
+                || !versionElement.GetRawText().All(char.IsAsciiDigit) || !versionElement.TryGetInt32(out var version) || version < 1)
+                throw new SettingsImportException(SettingsImportError.NoVersion);
+            if (version > Version)
+                throw new SettingsImportException(SettingsImportError.NewerVersion, version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (JsonException ex)
+        {
+            throw new SettingsImportException(SettingsImportError.NotSettings, null, ex);
+        }
+
         FileData? data;
         try
         {
@@ -75,20 +101,22 @@ public static class SettingsTransfer
         {
             throw new SettingsImportException(SettingsImportError.NotSettings, null, ex);
         }
-        if (data is null || data.Format != Format)
+        if (data is null)
             throw new SettingsImportException(SettingsImportError.NotSettings);
-        if (data.Version is not { } version || version < 1)
-            throw new SettingsImportException(SettingsImportError.NoVersion);
-        if (version > Version)
-            throw new SettingsImportException(SettingsImportError.NewerVersion, version.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (data.DefaultConflict is { } policy && !Enum.IsDefined(policy))
-            throw new SettingsImportException(SettingsImportError.UnknownConflictPolicy);
+
+        ConflictPolicy? policy = null;
+        if (data.DefaultConflict is { } policyName)
+        {
+            if (!Enum.GetNames<ConflictPolicy>().Contains(policyName, StringComparer.Ordinal))
+                throw new SettingsImportException(SettingsImportError.UnknownConflictPolicy);
+            policy = Enum.Parse<ConflictPolicy>(policyName);
+        }
         if (data.Language is { } language && !Languages.Contains(language))
             throw new SettingsImportException(SettingsImportError.UnknownLanguage, language);
 
         var settings = new AppSettings
         {
-            DefaultConflict = data.DefaultConflict ?? current.Settings.DefaultConflict,
+            DefaultConflict = policy ?? current.Settings.DefaultConflict,
             Verify = data.Verify ?? current.Settings.Verify,
             QueuePerDisk = data.QueuePerDisk ?? current.Settings.QueuePerDisk,
             CloseWhenDone = data.CloseWhenDone ?? current.Settings.CloseWhenDone,
@@ -96,7 +124,6 @@ public static class SettingsTransfer
         return new SettingsSnapshot(settings, data.Language ?? current.Language,
             data.ExplorerIntegration ?? current.ExplorerIntegration, data.DeleteIntegration ?? current.DeleteIntegration);
     }
-
     public static void Export(string path, SettingsSnapshot snapshot)
     {
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp"; // never a name a user's file could have

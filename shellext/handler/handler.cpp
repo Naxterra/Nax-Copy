@@ -203,6 +203,25 @@ std::vector<BYTE> UserOfProcess(HANDLE process)
     return user;
 }
 
+// The process's integrity level (SECURITY_MANDATORY_MEDIUM_RID and so on), or MAXDWORD when it can't be read.
+DWORD IntegrityOf(HANDLE process)
+{
+    DWORD level = MAXDWORD;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token))
+        return level;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
+    std::vector<BYTE> buffer(size);
+    if (size > 0 && GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), size, &size))
+    {
+        PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer.data())->Label.Sid;
+        level = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+    }
+    CloseHandle(token);
+    return level;
+}
+
 // The path Windows really uses for a file (short names, SUBST letters and junctions resolved, volume as GUID), or "".
 std::wstring FinalPathOf(const wchar_t* path)
 {
@@ -232,13 +251,19 @@ bool ServerIsNaxCopy(HANDLE pipe, const std::wstring& app)
     bool sameImage = QueryFullProcessImageNameW(server, 0, image, &length)
         && (_wcsicmp(image, app.c_str()) == 0 || (!app.empty() && !FinalPathOf(image).empty() && _wcsicmp(FinalPathOf(image).c_str(), FinalPathOf(app.c_str()).c_str()) == 0));
     std::vector<BYTE> serverUser = UserOfProcess(server);
+    // Never hand work to a Nax-Copy with more rights than Explorer: that would run it elevated without a UAC prompt.
+    // An elevated Nax-Copy opens no pipe since 0.1.14; this keeps an older or tampered one out too (review 2026-10-28).
+    // A level that can't be read on either side counts as a refusal, never as a pass (review 2026-10-28).
+    DWORD serverLevel = IntegrityOf(server);
+    DWORD ownLevel = IntegrityOf(GetCurrentProcess());
+    bool notHigher = serverLevel != MAXDWORD && ownLevel != MAXDWORD && serverLevel <= ownLevel;
     CloseHandle(server);
     std::vector<BYTE> ownUser = UserOfProcess(GetCurrentProcess());
     bool sameUser = !serverUser.empty() && !ownUser.empty()
         && EqualSid(reinterpret_cast<TOKEN_USER*>(serverUser.data())->User.Sid, reinterpret_cast<TOKEN_USER*>(ownUser.data())->User.Sid);
-    if (!sameImage || !sameUser)
-        Log(L"pipe server refused: pid %lu, image \"%s\", same image=%d, same user=%d", serverId, sameImage ? L"" : image, sameImage, sameUser);
-    return sameImage && sameUser;
+    if (!sameImage || !sameUser || !notHigher)
+        Log(L"pipe server refused: pid %lu, image \"%s\", same image=%d, same user=%d, not higher=%d", serverId, sameImage ? L"" : image, sameImage, sameUser, notHigher);
+    return sameImage && sameUser && notHigher;
 }
 
 HANDLE ConnectPipe(const std::wstring& name, bool allowLaunch, DWORD timeoutMs)

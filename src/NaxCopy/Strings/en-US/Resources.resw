@@ -12,6 +12,7 @@
   <data name="CloseRunningConfirm" xml:space="preserve"><value>Cancel jobs and close</value></data>
   <data name="CloseRunningKeep" xml:space="preserve"><value>Keep running</value></data>
   <data name="CloseRunningTitle" xml:space="preserve"><value>Jobs are still running</value></data>
+  <data name="CommandLineRefused" xml:space="preserve"><value>Nax-Copy did nothing: the command line needs full paths, for example "Nax-Copy.exe delete D:\folder".</value></data>
   <data name="ConflictApplyToAll" xml:space="preserve"><value>Do this for all conflicts in this job</value></data>
   <data name="ConflictBody" xml:space="preserve"><value>The destination already has a file named “{0}”.</value></data>
   <data name="ConflictKeepBoth" xml:space="preserve"><value>Keep both</value></data>
@@ -52,9 +53,13 @@
   <data name="FailFolderReplacesFile" xml:space="preserve"><value>A folder cannot replace an existing file.</value></data>
   <data name="FailIntoItself" xml:space="preserve"><value>A folder cannot be copied or moved into itself.</value></data>
   <data name="FailLinkNotMoved" xml:space="preserve"><value>This is a link to {0}. Links are only moved within one drive, so nothing was copied or deleted.</value></data>
+  <data name="FailLinkSkipped" xml:space="preserve"><value>This is a link to {0}. Links inside a folder are not followed, so it was not copied.</value></data>
   <data name="FailNoSpace" xml:space="preserve"><value>There is not enough free space: {0} are needed, but only {1} are free.</value></data>
+  <data name="FailNotFullPath" xml:space="preserve"><value>This is not a full path (for example "D:" instead of "D:\folder"), so nothing was done with it.</value></data>
   <data name="FailPartialAfterLostDrive" xml:space="preserve"><value>After the drive came back, a different file was at the target: an incomplete copy from the interrupted attempt, or another file. Nothing was replaced. Check the file and retry the job.</value></data>
   <data name="FailSameFile" xml:space="preserve"><value>Source and target are the same file under two paths, so nothing was changed.</value></data>
+  <data name="FailSourceFolderLeft" xml:space="preserve"><value>This source folder was not removed, because it still has content that wasn't part of the move.</value></data>
+  <data name="FailSourceFolderNotRemoved" xml:space="preserve"><value>This source folder could not be removed after the move: {0}</value></data>
   <data name="FailSourceGone" xml:space="preserve"><value>The original no longer exists.</value></data>
   <data name="FailSourceNotDeleted" xml:space="preserve"><value>Copied and checked, but the original could not be deleted: {0}</value></data>
   <data name="FailVerifyError" xml:space="preserve"><value>The copy could not be checked, so the original was kept: {0}</value></data>

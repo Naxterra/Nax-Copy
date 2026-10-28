@@ -7,6 +7,7 @@ internal static unsafe partial class Win32
     public const int ErrorFileNotFound = 2;
     public const int ErrorPathNotFound = 3;
     public const int ErrorAccessDenied = 5;
+    public const int ErrorInvalidName = 123;
     public const int ErrorSharingViolation = 32;
     public const int ErrorLockViolation = 33;
     public const int ErrorFileExists = 80;

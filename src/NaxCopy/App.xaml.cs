@@ -68,9 +68,19 @@ public partial class App : Application
 
             var background = arguments.Remove("--background");
             var request = ParseRequest(arguments);
+            if (ReferenceEquals(request, RefusedCommandLine))
+            {
+                MessageBox(0, LocalizationService.Get("CommandLineRefused"), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+                Exit();
+                return;
+            }
 
-            _server = HandoffServer.TryStart(OnHandoff);
-            if (_server is null)
+            // Started with "Run as administrator" (or with UAC off): no hand-off pipe. Its access list names the user,
+            // not the integrity level, so any program of the user could otherwise make this elevated instance copy or
+            // delete without a UAC prompt (review 2026-10-28). It runs only what it was started with, in its own window,
+            // and Explorer starts an ordinary Nax-Copy for its hand-offs.
+            _server = IsElevated ? null : HandoffServer.TryStart(OnHandoff);
+            if (_server is null && !IsElevated)
             {
                 // Another Nax-Copy runs in this session: give it the job (or ask it to show itself) and leave. If it
                 // doesn't take it, say so: the request would otherwise vanish without a trace.
@@ -84,7 +94,14 @@ public partial class App : Application
             Queue.QueuePerDisk = Settings.QueuePerDisk;
             Window = new MainWindow();
             if (request is not null)
-                Enqueue(request);
+            {
+                // The same checks and the same question as a hand-off from Explorer or another program.
+                if (!OnHandoff(request))
+                {
+                    MessageBox(0, LocalizationService.Get("CommandLineRefused"), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+                    Window.ShowAndActivate();
+                }
+            }
             else if (!background)
                 Window.ShowAndActivate();
             else
@@ -177,7 +194,9 @@ public partial class App : Application
             Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
             return true;
         }
-        if (string.IsNullOrWhiteSpace(request.Destination) || !Path.IsPathFullyQualified(request.Destination))
+        // Sources too: a relative one would be resolved against this process's current folder (review 2026-10-28).
+        if (string.IsNullOrWhiteSpace(request.Destination) || !Path.IsPathFullyQualified(request.Destination)
+            || !request.Sources.All(Path.IsPathFullyQualified))
             return false;
         return Accept(() => Enqueue(request, handoffs: 1));
     }
@@ -400,15 +419,27 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// "copy|move &lt;sources…&gt; &lt;destination&gt;" or "delete &lt;paths…&gt;". Only full paths count: a relative path
+    /// or "D:" would mean a current folder nobody sees ("Nax-Copy.exe delete D:" deleted the content of the current
+    /// folder on D:, review 2026-10-28). A delete from the command line asks first, like "Delete with Nax-Copy".
+    /// Null when there is no command; <see cref="RefusedCommandLine"/> when there is one with paths that aren't full.
+    /// </summary>
     private static HandoffRequest? ParseRequest(List<string> arguments)
     {
-        if (arguments.Count >= 2 && arguments[0].Equals("delete", StringComparison.OrdinalIgnoreCase))
-            return new HandoffRequest(CopyMode.Delete, "", arguments[1..].Select(Path.GetFullPath).ToList());
-        if (arguments.Count < 3 || arguments[0].ToLowerInvariant() is not ("copy" or "move"))
+        var isDelete = arguments.Count >= 2 && arguments[0].Equals("delete", StringComparison.OrdinalIgnoreCase);
+        var isCopy = arguments.Count >= 3 && arguments[0].ToLowerInvariant() is "copy" or "move";
+        if (!isDelete && !isCopy)
             return null;
+        if (!arguments.Skip(1).All(Path.IsPathFullyQualified))
+            return RefusedCommandLine;
+        if (isDelete)
+            return new HandoffRequest(CopyMode.Delete, "", arguments[1..].Select(Path.GetFullPath).ToList()) { Confirm = true };
         var mode = arguments[0].Equals("move", StringComparison.OrdinalIgnoreCase) ? CopyMode.Move : CopyMode.Copy;
         return new HandoffRequest(mode, Path.GetFullPath(arguments[^1]), arguments[1..^1].Select(Path.GetFullPath).ToList());
     }
+
+    private static readonly HandoffRequest RefusedCommandLine = new(CopyMode.Copy, "", (string[])["<refused>"]);
 
     /// <summary>Started by Explorer but the hand-off never came (e.g. it timed out and Explorer copied itself): don't linger.</summary>
     private static async void ExitIfNothingArrives()

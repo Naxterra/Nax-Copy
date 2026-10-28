@@ -158,6 +158,11 @@ public sealed unsafe partial class CopyJob
         Progress.CurrentFile = source;
         string full;
         FileAttributes attributes;
+        if (PathNames.IsDriveRelative(source))
+        {
+            AddFailure(new ItemFailure(source, "", $"\"{source}\" is not a full path, so nothing was deleted.", Win32.ErrorInvalidName, Kind: FailureKind.NotFullPath));
+            return;
+        }
         try
         {
             full = Path.GetFullPath(source);
@@ -403,9 +408,9 @@ public sealed unsafe partial class CopyJob
         /// For a folder without identity: the first folder of the delete on its way up (itself included) that is now a
         /// link, or null when none is. Checked once per chunk, like <see cref="Open"/>.
         /// </summary>
-        public string? BecameLink(string folder)
+        public string? BecameLink(string folder, bool cached = true)
         {
-            if (string.Equals(folder, _checkedPath, StringComparison.OrdinalIgnoreCase))
+            if (cached && string.Equals(folder, _checkedPath, StringComparison.OrdinalIgnoreCase))
                 return _checkedResult;
             _checkedPath = folder;
             _checkedResult = null;
@@ -430,7 +435,12 @@ public sealed unsafe partial class CopyJob
             return _checkedResult;
         }
 
-        public void Dispose() => _handle?.Dispose();
+        public void Dispose()
+        {
+            _handle?.Dispose();
+            _handle = null;
+            _path = null;
+        }
     }
 
     /// <summary>

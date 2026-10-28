@@ -33,12 +33,14 @@ public sealed unsafe partial class CopyJob
     {
         Request = request;
         Options = options ?? new CopyOptions();
+        _sourceParents = new(() => new ParentCache(this), trackAllValues: true);
     }
 
     public CopyJob(CopyPlan plan, CopyOptions? options = null)
     {
         Plan = plan;
         Options = options ?? new CopyOptions();
+        _sourceParents = new(() => new ParentCache(this), trackAllValues: true);
     }
 
     public CopyRequest? Request { get; }
@@ -97,6 +99,8 @@ public sealed unsafe partial class CopyJob
             var plan = Plan;
             foreach (var problem in plan.Problems)
                 AddFailure(problem);
+            if (plan.Mode == CopyMode.Move)
+                RecordSourceFolders(plan);
 
             Progress.TotalFiles = plan.Files.Count;
             Progress.TotalBytes = plan.TotalBytes;
@@ -149,6 +153,10 @@ public sealed unsafe partial class CopyJob
                 RunWorkers([small, large], _tuning.SmallFileWorkers, _tuning.LargeFileWorkers);
             }
 
+            // The workers' folder handles go first: a folder that is still open can't be removed below.
+            foreach (var parents in _sourceParents.Values)
+                parents.Dispose();
+
             if (!cancellationToken.IsCancellationRequested)
             {
                 FinishDirectories(plan);
@@ -169,6 +177,9 @@ public sealed unsafe partial class CopyJob
         }
         finally
         {
+            foreach (var parents in _sourceParents.Values)
+                parents.Dispose(); // again, for a job that ended early (disposing twice does nothing)
+            _sourceParents.Dispose();
             Progress.Clock.Stop();
             Progress.CurrentFile = null;
             registration.Dispose();
@@ -202,27 +213,88 @@ public sealed unsafe partial class CopyJob
     /// finishing a download, a virus scan, Explorer's preview) is tried again for up to
     /// <see cref="CopyOptions.SourceInUseWait"/>. Null when deleted, else the last error.
     /// </summary>
+    /// <remarks>
+    /// The original is deleted by name relative to a handle on its folder, and only when that folder is still the one
+    /// the move planned (<see cref="CopyPlan.SourceFolders"/>). Deleting by path followed a folder that another program
+    /// had replaced by a junction in the meantime, and an elevated move could then delete a file of the same name
+    /// anywhere (review 2026-10-28). In a folder without an identity (FAT, or one whose ID can't be read) originals are
+    /// deleted by path, but never once that folder has become a link.
+    /// </remarks>
     private Exception? DeleteSource(string source)
     {
+        var parent = Path.GetDirectoryName(source);
+        Microsoft.Win32.SafeHandles.SafeFileHandle? folder = null;
+        if (parent is not null && _plannedFolders.ContainsKey(parent))
+        {
+            var parents = _sourceParents.Value!;
+            folder = parents.Open(parent);
+            if (folder is null)
+                return parents.LastError == 0
+                    ? new IOException($"The folder {parent} was replaced after the move was planned (for example by a link), so the original was not deleted.")
+                    : new IOException(new System.ComponentModel.Win32Exception(parents.LastError).Message, parents.LastError);
+        }
+        else if (parent is not null && _unidentifiedFolders.Contains(parent) && _sourceParents.Value!.BecameLink(parent, cached: false) is { } changed)
+        {
+            // No identity (FAT, or a folder whose ID can't be read): at least never through a folder that became a link.
+            return new IOException($"The folder {changed} was replaced by a link after the move was planned, so the original was not deleted.");
+        }
+
         var waited = System.Diagnostics.Stopwatch.StartNew();
         var pause = TimeSpan.FromMilliseconds(250);
         while (true)
         {
-            try
+            int code;
+            Exception? error = null;
+            if (folder is not null)
             {
-                ClearBlockingAttributes(source);
-                File.Delete(source);
-                return null;
+                // One open without following a link at the name, and a POSIX delete that ignores read-only.
+                code = DeleteInFolder(folder, new DeleteEntry(source, 0, FileAttributes.Normal));
+                if (code is 0)
+                    return null;
+                error = new IOException(new System.ComponentModel.Win32Exception(code).Message, code);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            else
             {
-                var code = ex.HResult & 0xFFFF;
-                if (code is not (Win32.ErrorSharingViolation or Win32.ErrorLockViolation) || waited.Elapsed + pause > Options.SourceInUseWait
-                    || _cancellation.WaitHandle.WaitOne(pause))
-                    return ex;
-                pause = TimeSpan.FromMilliseconds(Math.Min(pause.TotalMilliseconds * 2, 2000));
+                try
+                {
+                    ClearBlockingAttributes(source);
+                    File.Delete(source);
+                    return null;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    error = ex;
+                    code = ex.HResult & 0xFFFF;
+                }
             }
+            if (code is not (Win32.ErrorSharingViolation or Win32.ErrorLockViolation) || waited.Elapsed + pause > Options.SourceInUseWait
+                || _cancellation.WaitHandle.WaitOne(pause))
+                return error;
+            pause = TimeSpan.FromMilliseconds(Math.Min(pause.TotalMilliseconds * 2, 2000));
         }
+    }
+
+    /// <summary>Each worker's handle on the source folder it is deleting originals in (moves only).</summary>
+    private readonly ThreadLocal<ParentCache> _sourceParents;
+
+    /// <summary>
+    /// The identity of every folder that holds an original of this move, taken right after planning. A retry starts
+    /// with the identities of the first run and only adds folders it hasn't seen.
+    /// </summary>
+    private void RecordSourceFolders(CopyPlan plan)
+    {
+        foreach (var folder in plan.Files.Where(static f => !f.Rename).Select(static f => Path.GetDirectoryName(f.Source)).OfType<string>()
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (plan.SourceFolders.ContainsKey(folder))
+                continue;
+            if (FileIdentity.Of(folder) is { } identity)
+                plan.SourceFolders[folder] = identity;
+            else
+                _unidentifiedFolders.Add(folder); // checked for having become a link before each delete by path
+        }
+        foreach (var (folder, identity) in plan.SourceFolders)
+            _plannedFolders[folder] = identity;
     }
 
     private CopyResult Result() => new(
@@ -360,7 +432,8 @@ public sealed unsafe partial class CopyJob
                 {
                     if (SameContent(file.Source, target))
                         break; // the cut-off attempt had finished, or the file is identical anyway
-                    if (Options.Conflict == ConflictPolicy.Overwrite)
+                    // "Replace" as the policy, or as an answer given with "apply to all" (review 2026-10-28).
+                    if ((_conflictOverride >= 0 ? (ConflictPolicy)_conflictOverride : Options.Conflict) == ConflictPolicy.Overwrite)
                     {
                         ClearBlockingAttributes(target);
                         overwrite = true;
@@ -471,7 +544,7 @@ public sealed unsafe partial class CopyJob
     /// half way therefore leaves no damaged large file under the real name (CopyFile2 sets the full length first, so
     /// such a file looked complete and newer), and a replaced original stays until the new copy is whole.
     /// Small files without a conflict are copied directly: the extra rename cost 60% of the small-file rate
-    /// (4,400 → 1,780 files/s, measured 2026-10-27), and a small file takes about a millisecond, so a crash can leave
+    /// (from 4,400 to 1,780 files/s, measured 2026-10-27), and a small file takes about a millisecond, so a crash can leave
     /// at most one incomplete small file per worker.
     /// </summary>
     private int CopyOnce(PlannedFile file, string target, bool overwrite, LargeCopyState state)
@@ -891,20 +964,33 @@ public sealed unsafe partial class CopyJob
         }
     }
 
-    private static void RemoveEmptySourceDirectories(CopyPlan plan)
+    /// <summary>
+    /// The emptied source folders of a move. A folder that can't be removed, or that still has content the move never
+    /// planned (a file added during the move, for example), is a failure: the move isn't complete, and as a note the
+    /// card still said "done" (review 2026-10-28). Content the move planned but left (a file the user skipped, a failed
+    /// one, a refused link) is already accounted for and doesn't count again.
+    /// </summary>
+    private void RemoveEmptySourceDirectories(CopyPlan plan)
     {
         foreach (var directory in plan.SourceDirectoriesToRemove)
         {
             try
             {
-                if (Directory.EnumerateFileSystemEntries(directory).Any())
-                    continue; // something was skipped or failed; leave it where it is
+                if (Directory.EnumerateFileSystemEntries(directory).ToList() is { Count: > 0 } left)
+                {
+                    // Explained: what the move planned and didn't move (skipped by the user, failed, a refused link).
+                    if (!left.All(plan.KnownSources.Contains))
+                        AddFailure(new ItemFailure(directory, "", $"The source folder {directory} was not removed because it still has content that wasn't part of the move.", 0,
+                            Kind: FailureKind.SourceFolderLeft));
+                    continue; // something was skipped, failed or added; leave it where it is
+                }
                 File.SetAttributes(directory, FileAttributes.Directory);
                 Directory.Delete(directory);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                plan.Notes.Add($"Could not remove source folder {directory}: {ex.Message}");
+                AddFailure(new ItemFailure(directory, "", $"Could not remove source folder {directory}: {ex.Message}", ex.HResult & 0xFFFF,
+                    Kind: FailureKind.SourceFolderLeft, Detail: ItemFailure.SystemText(ex)));
             }
         }
     }

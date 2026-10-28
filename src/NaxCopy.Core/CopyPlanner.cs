@@ -20,7 +20,37 @@ public sealed class CopyPlan
     /// <summary>Problems found while planning (unreadable folders, a folder copied into itself). They count as failures.</summary>
     public List<ItemFailure> Problems { get; } = [];
 
-    /// <summary>Things left out on purpose, e.g. junctions and directory symlinks, which are not followed.</summary>
+    /// <summary>
+    /// A move's source folders as they were when the move was planned (volume and file ID of each folder that holds an
+    /// original). Originals are deleted only relative to a handle on that very folder. A retry keeps the identities of
+    /// the first run, so a folder swapped for a junction in between can't redirect its deletes either.
+    /// </summary>
+    public Dictionary<string, FileIdentity> SourceFolders { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Every source item the first plan of this move knew: its files, its folders and what it refused (links). A source
+    /// folder that stays because of one of these (skipped, failed, refused) is explained; anything else in it was added
+    /// by someone else. A retry carries the first plan's set, since its own plan holds only the failed files.
+    /// </summary>
+    public HashSet<string> KnownSources
+    {
+        get
+        {
+            if (_knownSources is null)
+            {
+                _knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _knownSources.UnionWith(Files.Select(static f => f.Source));
+                _knownSources.UnionWith(Directories.Select(static d => d.Source));
+                _knownSources.UnionWith(Problems.Select(static p => p.Source));
+            }
+            return _knownSources;
+        }
+        private set => _knownSources = value;
+    }
+
+    private HashSet<string>? _knownSources;
+
+    /// <summary>Minor things that don't change what was copied (a folder's attributes that couldn't be set).</summary>
     public List<string> Notes { get; } = [];
 
     public long TotalBytes => Files.Where(static f => !f.Rename).Sum(static f => f.Size);
@@ -48,6 +78,9 @@ public sealed class CopyPlan
         retry.Files.Clear();
         retry.Files.AddRange(unique);
         retry.SourceDirectoriesToRemove.AddRange(original.SourceDirectoriesToRemove);
+        foreach (var (folder, identity) in original.SourceFolders)
+            retry.SourceFolders[folder] = identity;
+        retry.KnownSources = original.KnownSources;
         var ordered = retry.SourceDirectoriesToRemove.Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(static d => d.Count(static c => c == '\\')).ToList();
         retry.SourceDirectoriesToRemove.Clear();
@@ -70,6 +103,8 @@ public static class CopyPlanner
 
     public static CopyPlan Plan(CopyRequest request, CancellationToken cancellationToken = default)
     {
+        if (PathNames.IsDriveRelative(request.Destination))
+            throw new ArgumentException($"\"{request.Destination}\" is not a full path.", nameof(request));
         var destination = Normalize(request.Destination);
         var plan = new CopyPlan { Mode = request.Mode, Destination = destination };
         var destinationAncestor = ExistingAncestor(destination);
@@ -83,6 +118,11 @@ public static class CopyPlanner
         foreach (var rawSource in request.Sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (PathNames.IsDriveRelative(rawSource))
+            {
+                plan.Problems.Add(new ItemFailure(rawSource, "", $"\"{rawSource}\" is not a full path, so it was not copied or moved.", 0, Kind: FailureKind.NotFullPath));
+                continue;
+            }
             var source = Normalize(rawSource);
             var folderKey = Path.GetDirectoryName(source) ?? source;
             if (request.Mode == CopyMode.Move && !sameVolumeByFolder.ContainsKey(folderKey))
@@ -193,8 +233,12 @@ public static class CopyPlanner
 
                 if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && new DirectoryInfo(entry.Path).LinkTarget is { } linkTarget)
                 {
-                    // Junctions and directory symlinks are not followed (loops, content outside the selection). Cloud placeholders have no LinkTarget and are copied normally.
-                    plan.Notes.Add($"Skipped link {entry.Path} -> {linkTarget}");
+                    // Junctions and directory symlinks are not followed (loops, content outside the selection). Cloud
+                    // placeholders have no LinkTarget and are copied normally. A skipped link is a failure the card
+                    // shows: as a note, a move left the source folder behind and still said "done" (review 2026-10-28).
+                    plan.Problems.Add(new ItemFailure(entry.Path, entryTarget,
+                        $"{entry.Path} is a link to {linkTarget}. Links inside a folder are not followed, so it was not copied.", 0,
+                        Kind: FailureKind.LinkSkipped, Detail: linkTarget));
                     continue;
                 }
 
@@ -231,6 +275,13 @@ public static class CopyPlanner
 
 public static class PathNames
 {
+    /// <summary>
+    /// "D:" or "D:folder": a path relative to the current folder that the process keeps for drive D:, which is
+    /// invisible to the user ("Nax-Copy.exe delete D:" deleted the content of that folder, review 2026-10-28).
+    /// </summary>
+    public static bool IsDriveRelative(string path) =>
+        path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':' && (path.Length == 2 || path[2] is not ('\\' or '/'));
+
     /// <summary>First free "name (n).ext" next to <paramref name="path"/>.</summary>
     public static string Unique(string path)
     {

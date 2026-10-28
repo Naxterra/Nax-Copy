@@ -36,7 +36,9 @@ public static class ConflictPrompt
                     PrimaryButtonText = L.Get("ConflictReplace"),
                     SecondaryButtonText = L.Get("ConflictKeepBoth"),
                     CloseButtonText = L.Get("ConflictSkip"),
-                    DefaultButton = ContentDialogButton.Primary,
+                    // Skip, not Replace: the question comes to the front by itself, and an Enter typed for another
+                    // program must never replace a file (review 2026-10-28).
+                    DefaultButton = ContentDialogButton.Close,
                 };
                 var result = await App.Window.ShowDialogAsync(open);
                 var action = result switch

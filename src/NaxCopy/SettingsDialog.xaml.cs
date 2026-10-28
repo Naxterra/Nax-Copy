@@ -83,12 +83,13 @@ public sealed partial class SettingsDialog : ContentDialog
             picker.FileTypeChoices.Add(L.Get("SettingsFileType"), [SettingsTransfer.FileExtension]);
             if (await picker.PickSaveFileAsync() is not { } picked)
                 return;
-            SettingsTransfer.Export(picked.Path, Shown());
+            var shown = Shown();
+            await Task.Run(() => SettingsTransfer.Export(picked.Path, shown)); // a slow network or cloud path must not freeze the window
             ShowStatus(L.Format("SettingsExported", picked.Path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
-            ShowStatus(L.Format("SettingsExportFailed", ex.Message));
+            ShowStatus(L.Format("SettingsExportFailed", ItemFailure.SystemText(ex))); // Windows' own text, in the Windows language
         }
     }
 
@@ -102,7 +103,8 @@ public sealed partial class SettingsDialog : ContentDialog
             picker.FileTypeFilter.Add(SettingsTransfer.FileExtension);
             if (await picker.PickSingleFileAsync() is not { } picked)
                 return;
-            Show(SettingsTransfer.Import(picked.Path, Shown()));
+            var shown = Shown();
+            Show(await Task.Run(() => SettingsTransfer.Import(picked.Path, shown)));
             ShowStatus(L.Format("SettingsImported", picked.Path));
         }
         catch (SettingsImportException ex)
@@ -111,7 +113,7 @@ public sealed partial class SettingsDialog : ContentDialog
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
         {
-            ShowStatus(L.Format("SettingsImportFailed", ex.Message));
+            ShowStatus(L.Format("SettingsImportFailed", ItemFailure.SystemText(ex)));
         }
     }
 

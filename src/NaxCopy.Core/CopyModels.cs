@@ -92,6 +92,12 @@ public enum FailureKind
     FolderChanged,
     /// <summary>After a lost drive, a file other than the source's content was at the target of a cut-off copy; nothing was replaced.</summary>
     PartialAfterLostDrive,
+    /// <summary>A junction or directory link inside a copied folder; links there are not followed. <see cref="ItemFailure.Detail"/> is its target.</summary>
+    LinkSkipped,
+    /// <summary>A source folder of a move that stayed because it still has content no other failure explains, or couldn't be removed.</summary>
+    SourceFolderLeft,
+    /// <summary>A drive-relative path such as "D:", which would mean an invisible current folder; refused.</summary>
+    NotFullPath,
 }
 
 /// <param name="Message">English, complete (for the CLI, logs and the history).</param>
