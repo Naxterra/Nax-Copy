@@ -53,6 +53,7 @@
   <data name="FailIntoItself" xml:space="preserve"><value>Ein Ordner kann nicht in sich selbst kopiert oder verschoben werden.</value></data>
   <data name="FailLinkNotMoved" xml:space="preserve"><value>Das ist eine Verknüpfung auf {0}. Verknüpfungen werden nur innerhalb eines Laufwerks verschoben, deshalb wurde nichts kopiert oder gelöscht.</value></data>
   <data name="FailNoSpace" xml:space="preserve"><value>Es ist nicht genug Platz frei: {0} werden gebraucht, aber nur {1} sind frei.</value></data>
+  <data name="FailPartialAfterLostDrive" xml:space="preserve"><value>Als das Laufwerk zurückkam, lag am Ziel eine andere Datei: eine unvollständige Kopie des unterbrochenen Versuchs oder eine fremde Datei. Es wurde nichts ersetzt. Prüfen Sie die Datei und wiederholen Sie den Auftrag.</value></data>
   <data name="FailSameFile" xml:space="preserve"><value>Quelle und Ziel sind dieselbe Datei unter zwei Pfaden, deshalb wurde nichts geändert.</value></data>
   <data name="FailSourceGone" xml:space="preserve"><value>Das Original ist nicht mehr vorhanden.</value></data>
   <data name="FailSourceNotDeleted" xml:space="preserve"><value>Kopiert und geprüft, aber das Original konnte nicht gelöscht werden: {0}</value></data>
@@ -98,6 +99,19 @@
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Speichern</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Einstellungen</value></data>
+  <data name="SettingsExport.Content" xml:space="preserve"><value>Einstellungen exportieren…</value></data>
+  <data name="SettingsExportFailed" xml:space="preserve"><value>Die Einstellungen konnten nicht exportiert werden: {0}</value></data>
+  <data name="SettingsExported" xml:space="preserve"><value>Die Einstellungen wurden unter {0} gespeichert.</value></data>
+  <data name="SettingsFileType" xml:space="preserve"><value>Nax-Copy-Einstellungen</value></data>
+  <data name="SettingsImport.Content" xml:space="preserve"><value>Einstellungen importieren…</value></data>
+  <data name="SettingsImportFailed" xml:space="preserve"><value>Die Einstellungen konnten nicht importiert werden: {0}</value></data>
+  <data name="SettingsImportNewerVersion" xml:space="preserve"><value>Die Datei stammt aus einem neueren Nax-Copy (Formatversion {0}).</value></data>
+  <data name="SettingsImportNoVersion" xml:space="preserve"><value>Die Datei hat keine gültige Formatversion.</value></data>
+  <data name="SettingsImportNotSettings" xml:space="preserve"><value>Die Datei ist kein Export von Nax-Copy-Einstellungen.</value></data>
+  <data name="SettingsImportTooLarge" xml:space="preserve"><value>Die Datei ist zu groß für einen Einstellungsexport.</value></data>
+  <data name="SettingsImportUnknownConflictPolicy" xml:space="preserve"><value>Die Datei enthält eine unbekannte Auswahl für vorhandene Dateien.</value></data>
+  <data name="SettingsImportUnknownLanguage" xml:space="preserve"><value>Die Datei nennt eine unbekannte Sprache: {0}.</value></data>
+  <data name="SettingsImported" xml:space="preserve"><value>Die Einstellungen wurden aus {0} gelesen. Mit „Speichern“ werden sie übernommen.</value></data>
   <data name="SettingsIntegration.Header" xml:space="preserve"><value>Kopieren, Einfügen und Ziehen im Explorer übernehmen</value></data>
   <data name="SettingsIntegrationHint" xml:space="preserve"><value>Ausgeschaltet kopiert der Explorer wieder selbst. Gilt sofort.</value></data>
   <data name="SettingsIntegrationMissing" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert.</value></data>

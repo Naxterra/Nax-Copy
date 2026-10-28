@@ -552,6 +552,43 @@ try
     JobHistory.Clear();
     Check(JobHistory.Load().Count == 0, "history: cleared");
 
+    // Settings export and import
+    var transferDir = Path.Combine(root, "settings-transfer");
+    Directory.CreateDirectory(transferDir);
+    var exported = new SettingsSnapshot(new AppSettings { DefaultConflict = ConflictPolicy.KeepBoth, Verify = true, QueuePerDisk = false, CloseWhenDone = false },
+        "en-US", ExplorerIntegration: false, DeleteIntegration: true);
+    var dialogShows = new SettingsSnapshot(new AppSettings(), "de-DE", ExplorerIntegration: true, DeleteIntegration: false);
+    var exportFile = Path.Combine(transferDir, "Nax-Copy-Settings.json");
+    SettingsTransfer.Export(exportFile, exported);
+    var imported = SettingsTransfer.Import(exportFile, dialogShows);
+    Check(imported.Settings is { DefaultConflict: ConflictPolicy.KeepBoth, Verify: true, QueuePerDisk: false, CloseWhenDone: false }
+          && imported is { Language: "en-US", ExplorerIntegration: false, DeleteIntegration: true }
+          && Directory.GetFiles(transferDir).Length == 1,
+        "settings: an export imports back to exactly the same settings, and no temporary file is left");
+    var partialImport = SettingsTransfer.Parse("""{"Format":"Nax-Copy settings","Version":1,"Verify":true}""", dialogShows);
+    Check(partialImport.Settings is { Verify: true, DefaultConflict: ConflictPolicy.Ask, QueuePerDisk: true, CloseWhenDone: true }
+          && partialImport is { Language: "de-DE", ExplorerIntegration: true, DeleteIntegration: false },
+        "settings: a value the file leaves out keeps what the dialog shows");
+    SettingsImportError? Refused(string json)
+    {
+        try { SettingsTransfer.Parse(json, dialogShows); return null; }
+        catch (SettingsImportException ex) { return ex.Error; }
+    }
+    Check(Refused("""{"Mode":0,"Destination":"C:\\x","Sources":[]}""") == SettingsImportError.NotSettings && Refused("not json") == SettingsImportError.NotSettings,
+        "settings: an unrelated JSON file or a broken file is refused as not a settings export");
+    Check(Refused("""{"Format":"Nax-Copy settings","Version":2,"Verify":true}""") == SettingsImportError.NewerVersion
+          && Refused("""{"Format":"Nax-Copy settings","Verify":true}""") == SettingsImportError.NoVersion,
+        "settings: a file from a newer Nax-Copy or without a version is refused, not half applied");
+    Check(Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":"DeleteEverything"}""") == SettingsImportError.NotSettings
+          && Refused("""{"Format":"Nax-Copy settings","Version":1,"DefaultConflict":7}""") == SettingsImportError.NotSettings
+          && Refused("""{"Format":"Nax-Copy settings","Version":1,"Language":"xx-XX"}""") == SettingsImportError.UnknownLanguage,
+        "settings: an unknown conflict choice or language refuses the whole file");
+    var hugeFile = Path.Combine(transferDir, "huge.json");
+    File.WriteAllText(hugeFile, new string(' ', 100_000));
+    SettingsImportError? hugeError = null;
+    try { SettingsTransfer.Import(hugeFile, dialogShows); } catch (SettingsImportException ex) { hugeError = ex.Error; }
+    Check(hugeError == SettingsImportError.TooLarge, "settings: a file far larger than an export is refused unread");
+
     // 2026-10-22: a PDF the browser still held was taken for "needs administrator rights" (UAC prompt), and the
     // elevated move then failed to delete it after one second of retries.
     var inUse = Path.Combine(root, "in-use.pdf");
@@ -863,33 +900,42 @@ try
         }
 
         // Review 2026-10-28: after a lost drive, a file at the target was replaced without asking, even one that
-        // appeared while the drive was away (another program, or another disk under the same letter)
-        Subst($"{letter} \"{substTarget}\"");
-        try
+        // appeared while the drive was away (another program, or another disk under the same letter). A file that
+        // differs from the source is now neither replaced nor kept silently as skipped; one equal to it counts as copied.
+        async Task<(List<string> Planted, CopyResult Result)> CopyWhileFilesAppear(string folder, Func<string, string> content)
         {
-            var appearedJob = new CopyJob(new CopyRequest([manyFiles], letter + "\\dst2", CopyMode.Copy),
-                new CopyOptions { Conflict = ConflictPolicy.Skip, Tuning = new CopyTuning(2, 1, CopyTuning.DefaultLargeFileThreshold, false) });
-            var appearedRun = appearedJob.RunAsync();
-            for (var i = 0; i < 5000 && appearedJob.Progress.Snapshot().FilesDone < 200; i++)
-                await Task.Delay(1);
-            Subst($"{letter} /D");
-            for (var i = 0; i < 100 && appearedJob.Progress.Snapshot().WaitingFor is null; i++)
-                await Task.Delay(50);
-            await Task.Delay(3000); // later than any cut-off attempt, with room for the 2 s slack
-            var underlying = Path.Combine(substTarget, "dst2", "many");
-            var planted = Directory.GetFiles(manyFiles).Select(f => Path.Combine(underlying, Path.GetFileName(f))).Where(t => !File.Exists(t)).ToList();
-            foreach (var target in planted)
-                File.WriteAllText(target, "the user's own file");
             Subst($"{letter} \"{substTarget}\"");
-            result = await appearedRun;
-            Check(planted.Count > 0 && planted.All(t => File.ReadAllText(t) == "the user's own file") && result.Failures.Count == 0,
-                $"lost drive: a file that appeared at the target while the drive was away is not replaced without asking ({planted.Count} planted, {result.FilesCopied} copied, {result.Failures.Count} failed)");
+            try
+            {
+                var job = new CopyJob(new CopyRequest([manyFiles], letter + "\\" + folder, CopyMode.Copy),
+                    new CopyOptions { Conflict = ConflictPolicy.Skip, Tuning = new CopyTuning(2, 1, CopyTuning.DefaultLargeFileThreshold, false) });
+                var run = job.RunAsync();
+                for (var i = 0; i < 5000 && job.Progress.Snapshot().FilesDone < 200; i++)
+                    await Task.Delay(1);
+                Subst($"{letter} /D");
+                for (var i = 0; i < 100 && job.Progress.Snapshot().WaitingFor is null; i++)
+                    await Task.Delay(50);
+                await Task.Delay(500);
+                var underlying = Path.Combine(substTarget, folder, "many");
+                var planted = Directory.GetFiles(manyFiles).Where(f => !File.Exists(Path.Combine(underlying, Path.GetFileName(f)))).ToList();
+                foreach (var source in planted)
+                    File.WriteAllText(Path.Combine(underlying, Path.GetFileName(source)), content(source));
+                Subst($"{letter} \"{substTarget}\"");
+                var finished = await run;
+                return (planted.Select(f => Path.Combine(underlying, Path.GetFileName(f))).ToList(), finished);
+            }
+            finally
+            {
+                Subst($"{letter} /D");
+            }
         }
-        finally
-        {
-            Subst($"{letter} /D");
-        }
-
+        var (foreign, foreignResult) = await CopyWhileFilesAppear("dst2", static _ => "the user's own file");
+        Check(foreign.Count > 0 && foreign.All(t => File.ReadAllText(t) == "the user's own file")
+              && foreignResult.Failures.All(static f => f.Kind == FailureKind.PartialAfterLostDrive) && foreignResult.Failures.Count <= 2,
+            $"lost drive: a file that appeared at the target while the drive was away is not replaced, and a cut-off one is reported, not skipped ({foreign.Count} planted, {foreignResult.Failures.Count} reported)");
+        var (identical, identicalResult) = await CopyWhileFilesAppear("dst3", static source => File.ReadAllText(source));
+        Check(identical.Count > 0 && identicalResult.Failures.Count == 0,
+            $"lost drive: a file at the target that equals the source counts as done, not as a conflict ({identical.Count} planted, {identicalResult.FilesCopied} copied, {identicalResult.Failures.FirstOrDefault()?.Message})");
         var crossSrc = Path.Combine(root, "cross-src");
         CopyDirectory(src, crossSrc);
         var crossCount = Directory.EnumerateFiles(crossSrc, "*", SearchOption.AllDirectories).Count();

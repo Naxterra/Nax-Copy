@@ -28,6 +28,7 @@ public static class FailureText
             FailureKind.DriveRoot => L.Get("FailDriveRoot"),
             FailureKind.SameFile => L.Get("FailSameFile"),
             FailureKind.FolderChanged => L.Get("FailFolderChanged"),
+            FailureKind.PartialAfterLostDrive => L.Get("FailPartialAfterLostDrive"),
             FailureKind.NoSpace when failure.Detail?.Split('|') is [var needed, var free]
                 && long.TryParse(needed, CultureInfo.InvariantCulture, out var neededBytes) && long.TryParse(free, CultureInfo.InvariantCulture, out var freeBytes)
                 => L.Format("FailNoSpace", ByteFormat.Format(neededBytes), ByteFormat.Format(freeBytes)),

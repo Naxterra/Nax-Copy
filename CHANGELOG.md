@@ -2,6 +2,10 @@
 
 ## 0.1.14 (2026-10-28)
 
+New:
+
+- **Settings can be exported and imported** with two buttons at the bottom of the settings dialog. The file holds the conflict choice, verification, the queue per drive, closing when done, the language and the two Explorer switches. An import fills the dialog, and "Speichern" applies it. A file that isn't a Nax-Copy settings export, comes from a newer Nax-Copy or contains an unknown value is refused as a whole, with the reason in the dialog.
+
 Fixes from a review of the whole project:
 
 - **A move onto the same file under another name deleted the only copy.** When the source and the target were the same file through a SUBST drive letter, a junction or a second mount point, the move "replaced" the file with itself and then deleted the original. Nax-Copy now compares the real files (volume and file ID) before it replaces anything and before it deletes an original, so such a move changes nothing, a copy makes a numbered copy, and a folder can't be copied into itself through another name.
@@ -22,7 +26,7 @@ Fixes from a review of the whole project:
 - A second Nax-Copy that can't hand its request to the running one now says so in a message box instead of dropping it silently.
 - A job that is cancelled just as it starts shows as cancelled, not as failed.
 - The delete question shows the full paths when the items come from several folders.
-- A small file that a lost drive cut off is replaced when the drive is back, instead of being kept as a conflict.
+- A small file that a lost drive cut off is no longer kept silently as "skipped". When the drive is back, a file at the target that equals the source counts as copied, the policy "replace" replaces it, and any other file there is left alone and reported, because it may be the incomplete copy or someone else's file.
 - Some network servers report the same file ID for every file. Such IDs are ignored, so their files are not taken for "the same file".
 - The German message "Nax-Copy konnte nicht erreicht werden" from the Explorer extension showed broken umlauts, because the C++ source was compiled in the ANSI code page.
 - The release build always runs the tests that move files between two drives, and it fails when there is no second drive.

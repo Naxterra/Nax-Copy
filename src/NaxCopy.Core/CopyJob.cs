@@ -295,8 +295,8 @@ public sealed unsafe partial class CopyJob
         var overwrite = false;
         var attempt = 0;
         var deviceRetries = 0;
-        // Direct copies (small file, no conflict) cut off by a lost drive: the target each may have left, and when it ran.
-        List<(string Target, DateTime From, DateTime To)>? cutOff = null;
+        // Targets of direct copies (small file, no conflict) cut off by a lost drive: each may hold a partial file.
+        HashSet<string>? cutOff = null;
 
         while (true)
         {
@@ -307,7 +307,6 @@ public sealed unsafe partial class CopyJob
             }
 
             int code;
-            var attemptStarted = DateTime.UtcNow;
             // A large file counts as copying from its first chunk to its last (OnLargeFileProgress): opening and
             // preparing a 2 GB file on a USB disk, and closing it, take a moment with no bytes moving, which made the
             // copy rate dip at every file and start near 0. Everything else counts for the whole call.
@@ -344,16 +343,32 @@ public sealed unsafe partial class CopyJob
                     Fail(file, target, "Source and target are the same file; nothing was changed.", code, state, kind: FailureKind.SameFile);
                     return;
                 }
-                // A retry replaces what its own earlier attempt created; anything else may be the user's file. That
-                // includes the partial file of a direct copy cut off by a lost drive (it can't remove its output from a
-                // vanished drive), but only a file created while that attempt ran: the drive may have been away for
-                // minutes, and the file there now may be someone else's or come from another disk (review 2026-10-28).
-                if (!file.Rename && ((cutOff?.Any(cut => cut.Target == target && CreatedDuring(target, cut.From, cut.To)) == true)
-                                     || Options.ReplaceableTargets?.Contains(target) == true))
+                // A retry replaces what its own earlier attempt created; anything else may be the user's file.
+                if (!file.Rename && Options.ReplaceableTargets?.Contains(target) == true)
                 {
                     ClearBlockingAttributes(target);
                     overwrite = true;
                     continue;
+                }
+                // A direct copy cut off by a lost drive may have left a partial file, which it can't remove from a
+                // vanished drive. Whether the file there now is that partial copy or someone else's file (created while
+                // the drive was away, or on another disk under the same letter) can't be told reliably: creation times
+                // depend on clocks and NTFS name tunnelling (review 2026-10-28). So it is never replaced without the
+                // user's policy, and never kept silently as "skipped" either. A file equal to the source is a finished
+                // copy; with "replace" it is replaced as usual; anything else fails visibly.
+                if (!file.Rename && cutOff?.Contains(target) == true)
+                {
+                    if (SameContent(file.Source, target))
+                        break; // the cut-off attempt had finished, or the file is identical anyway
+                    if (Options.Conflict == ConflictPolicy.Overwrite)
+                    {
+                        ClearBlockingAttributes(target);
+                        overwrite = true;
+                        continue;
+                    }
+                    Fail(file, target, "After the drive came back, a different file was at the target: an incomplete copy from the interrupted attempt, or another file. Nothing was replaced.",
+                        code, state, kind: FailureKind.PartialAfterLostDrive);
+                    return;
                 }
                 switch (ResolveConflict(file, target))
                 {
@@ -381,7 +396,7 @@ public sealed unsafe partial class CopyJob
             {
                 // A staged copy left at most a temporary file; a direct one may have left a partial target.
                 if (!file.Rename && !overwrite && file.Size < _tuning.LargeFileThreshold)
-                    (cutOff ??= []).Add((target, attemptStarted, DateTime.UtcNow));
+                    (cutOff ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(target);
                 if (!WaitForDevices(file.Source, target))
                     return; // cancelled while waiting
                 continue;
@@ -556,13 +571,15 @@ public sealed unsafe partial class CopyJob
         }
     }
 
-    /// <summary>True when the file at <paramref name="path"/> was created between the two times (with 2 s slack for coarse file-system clocks).</summary>
-    private static bool CreatedDuring(string path, DateTime fromUtc, DateTime toUtc)
+    /// <summary>True when both files have the same length and bytes (used for small files only, so they are read whole).</summary>
+    private static bool SameContent(string source, string target)
     {
         try
         {
-            var created = File.GetCreationTimeUtc(Win32.Extended(path));
-            return created >= fromUtc.AddSeconds(-2) && created <= toUtc.AddSeconds(2);
+            var first = new FileInfo(Win32.Extended(source));
+            var second = new FileInfo(Win32.Extended(target));
+            return first.Length == second.Length && first.Length <= 64L * 1024 * 1024
+                && File.ReadAllBytes(first.FullName).AsSpan().SequenceEqual(File.ReadAllBytes(second.FullName));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using NaxCopy.Core;
 using L = NaxCopy.LocalizationService;
@@ -7,7 +8,7 @@ namespace NaxCopy;
 public sealed partial class SettingsDialog : ContentDialog
 {
     private static readonly ConflictPolicy[] Policies = [ConflictPolicy.Ask, ConflictPolicy.Overwrite, ConflictPolicy.OverwriteIfNewer, ConflictPolicy.Skip, ConflictPolicy.KeepBoth];
-    private static readonly string[] Languages = ["de-DE", "en-US"];
+    private static readonly string[] Languages = [.. SettingsTransfer.Languages];
 
     public SettingsDialog()
     {
@@ -34,24 +35,99 @@ public sealed partial class SettingsDialog : ContentDialog
         LanguageBox.SelectedIndex = Math.Max(0, Array.IndexOf(Languages, App.CurrentLanguage));
     }
 
-    private void Save_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
-    {
-        var settings = new AppSettings
+    /// <summary>What the dialog shows right now: exported as it is, and the base that an import fills in.</summary>
+    private SettingsSnapshot Shown() => new(
+        new AppSettings
         {
             DefaultConflict = Policies[Math.Max(0, ConflictBox.SelectedIndex)],
             Verify = VerifySwitch.IsOn,
             QueuePerDisk = QueueSwitch.IsOn,
             CloseWhenDone = CloseSwitch.IsOn,
-        };
+        },
+        Languages[Math.Max(0, LanguageBox.SelectedIndex)],
+        IntegrationSwitch.IsOn,
+        DeleteSwitch.IsOn);
+
+    /// <summary>Puts imported settings into the dialog; nothing is applied until the user saves.</summary>
+    private void Show(SettingsSnapshot snapshot)
+    {
+        ConflictBox.SelectedIndex = Math.Max(0, Array.IndexOf(Policies, snapshot.Settings.DefaultConflict));
+        VerifySwitch.IsOn = snapshot.Settings.Verify;
+        QueueSwitch.IsOn = snapshot.Settings.QueuePerDisk;
+        CloseSwitch.IsOn = snapshot.Settings.CloseWhenDone;
+        LanguageBox.SelectedIndex = Math.Max(0, Array.IndexOf(Languages, snapshot.Language));
+        // Without the Explorer extension the switches stay off and disabled, whatever the file says.
+        if (IntegrationSwitch.IsEnabled)
+            IntegrationSwitch.IsOn = snapshot.ExplorerIntegration;
+        if (DeleteSwitch.IsEnabled)
+            DeleteSwitch.IsOn = snapshot.DeleteIntegration;
+    }
+
+    private void ShowStatus(string text)
+    {
+        TransferStatus.Text = text;
+        TransferStatus.Visibility = Visibility.Visible;
+    }
+
+    private async void Export_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.Window is not { } window)
+            return;
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+            {
+                SuggestedFileName = "Nax-Copy-Settings",
+                DefaultFileExtension = SettingsTransfer.FileExtension,
+            };
+            picker.FileTypeChoices.Add(L.Get("SettingsFileType"), [SettingsTransfer.FileExtension]);
+            if (await picker.PickSaveFileAsync() is not { } picked)
+                return;
+            SettingsTransfer.Export(picked.Path, Shown());
+            ShowStatus(L.Format("SettingsExported", picked.Path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+        {
+            ShowStatus(L.Format("SettingsExportFailed", ex.Message));
+        }
+    }
+
+    private async void Import_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.Window is not { } window)
+            return;
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
+            picker.FileTypeFilter.Add(SettingsTransfer.FileExtension);
+            if (await picker.PickSingleFileAsync() is not { } picked)
+                return;
+            Show(SettingsTransfer.Import(picked.Path, Shown()));
+            ShowStatus(L.Format("SettingsImported", picked.Path));
+        }
+        catch (SettingsImportException ex)
+        {
+            ShowStatus(L.Format("SettingsImportFailed", L.Format("SettingsImport" + ex.Error, ex.Detail ?? "")));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException or System.Runtime.InteropServices.COMException)
+        {
+            ShowStatus(L.Format("SettingsImportFailed", ex.Message));
+        }
+    }
+
+    private void Save_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        var shown = Shown();
+        var settings = shown.Settings;
         try
         {
             SettingsStore.Save(settings);
             if (SettingsStore.ExplorerHandlerInstalled)
             {
-                SettingsStore.ExplorerIntegration = IntegrationSwitch.IsOn;
-                SettingsStore.DeleteIntegration = DeleteSwitch.IsOn;
+                SettingsStore.ExplorerIntegration = shown.ExplorerIntegration;
+                SettingsStore.DeleteIntegration = shown.DeleteIntegration;
             }
-            App.SaveLanguage(Languages[Math.Max(0, LanguageBox.SelectedIndex)]);
+            App.SaveLanguage(shown.Language);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

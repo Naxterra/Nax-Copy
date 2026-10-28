@@ -90,6 +90,8 @@ public enum FailureKind
     SameFile,
     /// <summary>A folder of a delete was replaced (for example by a junction) after planning; its content was not deleted.</summary>
     FolderChanged,
+    /// <summary>After a lost drive, a file other than the source's content was at the target of a cut-off copy; nothing was replaced.</summary>
+    PartialAfterLostDrive,
 }
 
 /// <param name="Message">English, complete (for the CLI, logs and the history).</param>

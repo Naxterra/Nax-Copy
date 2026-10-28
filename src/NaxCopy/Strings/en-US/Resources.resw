@@ -53,6 +53,7 @@
   <data name="FailIntoItself" xml:space="preserve"><value>A folder cannot be copied or moved into itself.</value></data>
   <data name="FailLinkNotMoved" xml:space="preserve"><value>This is a link to {0}. Links are only moved within one drive, so nothing was copied or deleted.</value></data>
   <data name="FailNoSpace" xml:space="preserve"><value>There is not enough free space: {0} are needed, but only {1} are free.</value></data>
+  <data name="FailPartialAfterLostDrive" xml:space="preserve"><value>After the drive came back, a different file was at the target: an incomplete copy from the interrupted attempt, or another file. Nothing was replaced. Check the file and retry the job.</value></data>
   <data name="FailSameFile" xml:space="preserve"><value>Source and target are the same file under two paths, so nothing was changed.</value></data>
   <data name="FailSourceGone" xml:space="preserve"><value>The original no longer exists.</value></data>
   <data name="FailSourceNotDeleted" xml:space="preserve"><value>Copied and checked, but the original could not be deleted: {0}</value></data>
@@ -98,6 +99,19 @@
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Settings</value></data>
+  <data name="SettingsExport.Content" xml:space="preserve"><value>Export settings…</value></data>
+  <data name="SettingsExportFailed" xml:space="preserve"><value>The settings could not be exported: {0}</value></data>
+  <data name="SettingsExported" xml:space="preserve"><value>The settings were saved to {0}.</value></data>
+  <data name="SettingsFileType" xml:space="preserve"><value>Nax-Copy settings</value></data>
+  <data name="SettingsImport.Content" xml:space="preserve"><value>Import settings…</value></data>
+  <data name="SettingsImportFailed" xml:space="preserve"><value>The settings could not be imported: {0}</value></data>
+  <data name="SettingsImportNewerVersion" xml:space="preserve"><value>The file comes from a newer Nax-Copy (format version {0}).</value></data>
+  <data name="SettingsImportNoVersion" xml:space="preserve"><value>The file has no valid format version.</value></data>
+  <data name="SettingsImportNotSettings" xml:space="preserve"><value>The file is not a Nax-Copy settings export.</value></data>
+  <data name="SettingsImportTooLarge" xml:space="preserve"><value>The file is too large to be a settings export.</value></data>
+  <data name="SettingsImportUnknownConflictPolicy" xml:space="preserve"><value>The file contains an unknown choice for existing files.</value></data>
+  <data name="SettingsImportUnknownLanguage" xml:space="preserve"><value>The file names an unknown language: {0}.</value></data>
+  <data name="SettingsImported" xml:space="preserve"><value>The settings were read from {0}. Click Save to apply them.</value></data>
   <data name="SettingsIntegration.Header" xml:space="preserve"><value>Take over copy, paste and drag in Explorer</value></data>
   <data name="SettingsIntegrationHint" xml:space="preserve"><value>When off, Explorer copies with its own engine again. Takes effect immediately.</value></data>
   <data name="SettingsIntegrationMissing" xml:space="preserve"><value>The Explorer integration is not installed.</value></data>
