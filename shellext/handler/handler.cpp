@@ -54,14 +54,15 @@ static const DWORD HandoffMagicDelete = 0x3243584E; // "NXC2": delete. Nax-Copy 
                                                     // mode but 1 as a copy), so Explorer deletes itself instead
 // The drop handler and the delete verb hand off on their own thread, so they can wait for a cold start of Nax-Copy.
 // The copy hook runs inside Explorer's delete and holds it up while it waits (up to 23 s before 0.1.14, review
-// 2026-10-27); a cold start takes 0.3 to 1.2 s, and when the hook gives up Explorer simply deletes the folder itself.
+// 2026-10-27). A cold start took 0.3 to 1.2 s, and 2.2 s right after an install, so the hook allows 5 s for it; when
+// it gives up, Explorer simply deletes the folder itself.
 struct Timeouts
 {
     DWORD connectMs; // includes starting Nax-Copy.exe
     DWORD ioMs;      // for the whole message and the answer together
 };
 static const Timeouts HandlerTimeouts = {8000, 5000};
-static const Timeouts HookTimeouts = {3000, 2000};
+static const Timeouts HookTimeouts = {5000, 2000};
 
 namespace
 {

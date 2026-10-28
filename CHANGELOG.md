@@ -16,7 +16,7 @@ Fixes from a review of the whole project:
 - Cloud folders (OneDrive placeholders) are entered and deleted like normal folders. Before, they counted as links and failed with "not empty".
 - An update asks a running Nax-Copy to close before it replaces its files, so an old Nax-Copy.exe no longer runs next to new files. Explorer is never closed, and Nax-Copy is never killed: with a job running it asks, and if it stays open, its files are replaced at the next restart as before.
 - An uninstall now removes the settings, switches, history and logs of the user who uninstalls (`HKCU\Software\NaxCopy` and `%LOCALAPPDATA%\NaxCopy`). An upgrade keeps them.
-- The copy hook holds up Explorer's delete for at most about 5 seconds when Nax-Copy doesn't answer (it was up to 23 seconds), and Explorer then deletes the folder itself.
+- The copy hook holds up Explorer's delete for at most about 7 seconds when Nax-Copy doesn't answer (it was up to 23 seconds), and Explorer then deletes the folder itself.
 - The installed Explorer extension ignores the development switches `AppPath` and `DeleteHookTestProcess` in `HKCU`, which any program of the user could change.
 - When UAC is declined, the job file is removed instead of staying in the jobs folder.
 - A second Nax-Copy that can't hand its request to the running one now says so in a message box instead of dropping it silently.
