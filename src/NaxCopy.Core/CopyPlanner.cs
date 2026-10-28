@@ -209,6 +209,16 @@ public static class CopyPlanner
                 var entryTarget = Path.Combine(target, entry.Name);
                 if (!entry.IsDirectory)
                 {
+                    // A file symbolic link inside a folder is not followed either: CopyFile2 would copy what it points
+                    // to, which can be outside the selection (review 2026-10-28). Cloud and deduplicated files are
+                    // reparse points too, but they have no link target and are copied normally.
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && LinkTargetOf(entry.Path) is { } fileLinkTarget)
+                    {
+                        plan.Problems.Add(new ItemFailure(entry.Path, entryTarget,
+                            $"{entry.Path} is a link to {fileLinkTarget}. Links inside a folder are not followed, so it was not copied.", 0,
+                            Kind: FailureKind.LinkSkipped, Detail: fileLinkTarget));
+                        continue;
+                    }
                     plan.Files.Add(new PlannedFile(entry.Path, entryTarget, entry.Length, entry.LastWriteUtc, Rename: rename, CreationUtc: entry.CreationUtc));
                     continue;
                 }
@@ -232,6 +242,19 @@ public static class CopyPlanner
         {
             visited.Reverse();
             plan.SourceDirectoriesToRemove.AddRange(visited);
+        }
+    }
+
+    /// <summary>Where a file symbolic link points; null for a plain file or a reparse point that isn't a link. Unreadable counts as a link.</summary>
+    private static string? LinkTargetOf(string path)
+    {
+        try
+        {
+            return new FileInfo(path).LinkTarget;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "?";
         }
     }
 

@@ -103,8 +103,17 @@ public sealed unsafe partial class CopyJob
         // is listed already, or isn't part of this delete.
         foreach (var folder in request.RemoveIfEmpty.OrderByDescending(Depth))
         {
-            if (!Directory.Exists(folder) || Directory.EnumerateFileSystemEntries(folder).Any())
+            if (!Directory.Exists(folder))
                 continue;
+            if (Directory.EnumerateFileSystemEntries(folder).Any())
+            {
+                // Kept for content that no failure of this run explains (added since the first delete): say so, or
+                // the retry looked complete while the folder stayed (review 2026-10-28).
+                if (!_failures.Any(f => IsInsideFolder(f.Source, folder) || string.Equals(f.Source, folder, StringComparison.OrdinalIgnoreCase)))
+                    AddFailure(new ItemFailure(folder, "", new Win32Exception(Win32.ErrorDirNotEmpty).Message, Win32.ErrorDirNotEmpty,
+                        Detail: ItemFailure.SystemText(Win32.ErrorDirNotEmpty)));
+                continue;
+            }
             var code = DeleteOnce(new DeleteEntry(Path.GetFullPath(folder), 0, FileAttributes.Directory));
             if (code is not (0 or Win32.ErrorFileNotFound or Win32.ErrorPathNotFound))
                 AddFailure(new ItemFailure(folder, "", new Win32Exception(code).Message, code, Detail: ItemFailure.SystemText(code)));
@@ -128,10 +137,25 @@ public sealed unsafe partial class CopyJob
     {
         var name = Path.GetFileName(path.TrimEnd('\\'));
         var parent = Path.GetDirectoryName(path.TrimEnd('\\'));
-        if (!name.StartsWith("$R", StringComparison.OrdinalIgnoreCase) || parent is null
-            || !string.Equals(Path.GetFileName(Path.GetDirectoryName(parent)), "$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase))
+        var bin = parent is null ? null : Path.GetDirectoryName(parent);
+        if (!name.StartsWith("$R", StringComparison.OrdinalIgnoreCase) || bin is null
+            || !string.Equals(Path.GetFileName(bin), "$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase))
             return null;
-        return Path.Combine(parent, "$I" + name[2..]);
+        // Only the real Recycle Bin, at the root of its volume: a copy of a bin folder elsewhere (a backup) has files
+        // with the same names, and deleting one item there must not take the $I file next to it (review 2026-10-28).
+        try
+        {
+            var binParent = Path.GetDirectoryName(bin)?.TrimEnd('\\');
+            var atDriveRoot = string.Equals(Path.GetPathRoot(bin)?.TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
+            var atMountRoot = string.Equals(VolumeProbe.GetVolumeRoot(bin).TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
+            if (!atDriveRoot && !atMountRoot)
+                return null;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException)
+        {
+            return null;
+        }
+        return Path.Combine(parent!, "$I" + name[2..]);
     }
 
     /// <summary>

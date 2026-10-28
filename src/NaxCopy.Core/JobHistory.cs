@@ -52,26 +52,50 @@ public static class JobHistory
             [.. result.Failures.Take(FailuresKept).Select(f => new HistoryFailure(f.Source.Length > 0 ? f.Source : f.Target, describe(f)))]);
     }
 
+    /// <summary>
+    /// Appends one line. The file is opened for writing by one process at a time (the normal and the elevated instance
+    /// share it), the line is written and the file trimmed through that one handle, and the line is written exactly
+    /// once: before, a failed trim retried the whole append (a doubled line), two writers could interleave, and a trim
+    /// through a temporary file dropped what the other instance appended meanwhile (review 2026-10-28).
+    /// </summary>
     public static void Append(HistoryEntry entry)
     {
-        var line = JsonSerializer.Serialize(entry, Json) + "\n";
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, Json) + "\n");
         lock (Gate)
         {
-            for (var attempt = 0; attempt < 5; attempt++)
+            for (var attempt = 0; ; attempt++)
             {
+                FileStream stream;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                    using (var stream = new FileStream(FilePath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
-                        stream.Write(Encoding.UTF8.GetBytes(line));
-                    if (new FileInfo(FilePath).Length > TrimAboveBytes)
-                        Trim();
-                    return;
+                    stream = new FileStream(FilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
                 }
-                catch (IOException) when (attempt < 4)
+                catch (IOException) when (attempt < 40)
                 {
                     Thread.Sleep(50); // the other instance is writing
+                    continue;
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return; // the history is a convenience; a job never fails over it
+                }
+                using (stream)
+                {
+                    try
+                    {
+                        stream.Seek(0, SeekOrigin.End);
+                        stream.Write(bytes);
+                        stream.Flush();
+                        if (stream.Length > TrimAboveBytes)
+                            Trim(stream);
+                    }
+                    catch (IOException)
+                    {
+                        // Disk full or the like: the line or the trim is lost, but never written twice.
+                    }
+                }
+                return;
             }
         }
     }
@@ -123,11 +147,16 @@ public static class JobHistory
         }
     }
 
-    private static void Trim()
+    /// <summary>Keeps the newest <see cref="MaxEntries"/> lines, in place through the handle that holds the file.</summary>
+    private static void Trim(FileStream stream)
     {
-        var lines = File.ReadAllLines(FilePath);
-        var temporary = FilePath + ".tmp";
-        File.WriteAllLines(temporary, lines.Skip(Math.Max(0, lines.Length - MaxEntries)));
-        File.Move(temporary, FilePath, overwrite: true);
+        stream.Seek(0, SeekOrigin.Begin);
+        var text = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true).ReadToEnd();
+        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var kept = Encoding.UTF8.GetBytes(string.Concat(lines.Skip(Math.Max(0, lines.Length - MaxEntries)).Select(static l => l + "\n")));
+        stream.Seek(0, SeekOrigin.Begin);
+        stream.Write(kept);
+        stream.SetLength(kept.Length);
+        stream.Flush();
     }
 }

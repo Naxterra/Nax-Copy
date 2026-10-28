@@ -355,6 +355,7 @@ bool OverlappedIo(HANDLE pipe, bool write, void* data, DWORD size, DWORD timeout
 }
 
 enum : DWORD { ModeCopy = 0, ModeMove = 1, ModeDelete = 2, ModeDeleteAsk = 3 };
+static const DWORD ConfirmsAnswerFlag = 0x100; // this client sends one more byte once it has the answer (0.1.14)
 
 // Message: magic, operation (0 copy, 1 move, 2 delete, 3 delete after asking), destination, count, sources; strings
 // are length-prefixed UTF-16. For a delete the destination is the folder to remove once it is empty, or "".
@@ -372,7 +373,7 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
 
     std::vector<BYTE> message;
     AppendUInt32(message, mode >= ModeDelete ? HandoffMagicDelete : HandoffMagic);
-    AppendUInt32(message, mode);
+    AppendUInt32(message, mode | ConfirmsAnswerFlag);
     AppendString(message, destination);
     AppendUInt32(message, static_cast<DWORD>(sources.size()));
     for (const auto& source : sources)
@@ -386,6 +387,10 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
         && OverlappedIo(pipe, true, message.data(), length, left())
         && OverlappedIo(pipe, false, &ack, 1, timeouts.ackMs)
         && ack == 1;
+    // Tell Nax-Copy that the answer arrived. Without this byte it drops the request, so an answer that came after this
+    // side gave up (and lets Explorer do the work) never gets the work done twice (review 2026-10-28).
+    BYTE confirm = 1;
+    accepted = accepted && OverlappedIo(pipe, true, &confirm, 1, 1000);
     CloseHandle(pipe);
     static const wchar_t* names[] = {L"copy", L"move", L"delete", L"delete (ask)"};
     Log(L"hand-off %s: %s, %zu source(s) -> \"%s\"", accepted ? L"accepted" : L"FAILED", names[mode], sources.size(), destination.c_str());
@@ -525,6 +530,7 @@ struct KeptFolder
     FileIdentity identity;
     ULONGLONG kept;
     std::shared_ptr<void> thread; // SYNCHRONIZE handle on operation.thread; keeps its ID from being reused
+    bool recursionSeen = false;   // a folder below it was already accepted as Explorer recursing (see RecursionConfirmed)
 
     bool Alive(ULONGLONG now) const
     {
@@ -568,6 +574,29 @@ std::wstring KeptFolderAbove(const Operation& operation, const std::wstring& pat
         if (kept.path.size() > deepest.size() && kept.identity == IdentityOf(kept.path))
             deepest = kept.path;
     return deepest;
+}
+
+// Explorer recursing into a kept folder (too big for the Recycle Bin) happens only after it asked the user whether to
+// delete permanently, so the first folder below it arrives at least that question's answer later. Folders that come
+// right after a kept one without such a pause are other items of the same selection (a folder and its own subfolder
+// both selected, review 2026-10-28) and stay recycled. An answer faster than this only leaves the delete to Explorer.
+static const ULONGLONG RecursionPauseMs = 500;
+
+bool RecursionConfirmed(const Operation& operation, const std::wstring& above)
+{
+    bool confirmed = false;
+    ULONGLONG now = GetTickCount64();
+    AcquireSRWLockExclusive(&g_deleteLock);
+    for (auto& kept : g_kept)
+    {
+        if (!(kept.operation == operation) || CompareStringOrdinal(kept.path.c_str(), -1, above.c_str(), -1, TRUE) != CSTR_EQUAL)
+            continue;
+        if (!kept.recursionSeen && now - kept.kept >= RecursionPauseMs)
+            kept.recursionSeen = true;
+        confirmed = confirmed || kept.recursionSeen;
+    }
+    ReleaseSRWLockExclusive(&g_deleteLock);
+    return confirmed;
 }
 
 void Keep(const Operation& operation, const std::wstring& path)
@@ -641,7 +670,15 @@ bool IsRecycleBinItem(const std::wstring& path)
     std::wstring grandParent = parent;
     PathRemoveFileSpecW(grandParent.data());
     grandParent.resize(wcslen(grandParent.c_str()));
-    return _wcsnicmp(PathFindFileNameW(path.c_str()), L"$R", 2) == 0 && _wcsicmp(PathFindFileNameW(grandParent.c_str()), L"$RECYCLE.BIN") == 0;
+    if (_wcsnicmp(PathFindFileNameW(path.c_str()), L"$R", 2) != 0 || _wcsicmp(PathFindFileNameW(grandParent.c_str()), L"$RECYCLE.BIN") != 0)
+        return false;
+    // Only the real bin at the root of its drive or mounted volume, not a copy of a bin folder elsewhere (review 2026-10-28).
+    std::wstring binParent = grandParent;
+    PathRemoveFileSpecW(binParent.data());
+    binParent.resize(wcslen(binParent.c_str()));
+    if (!binParent.empty() && binParent.back() != L'\\')
+        binParent += L'\\';
+    return PathIsRootW(binParent.c_str()) || _wcsicmp(VolumeOf(grandParent).c_str(), binParent.c_str()) == 0;
 }
 
 bool IsVolumeRoot(const std::wstring& path)
@@ -659,7 +696,8 @@ UINT DecideDelete(HWND window, UINT flags, const wchar_t* source, DWORD attribut
     std::wstring above = KeptFolderAbove(operation, path);
     if (above.empty())
         ForgetOperation(operation);
-    bool recycling = (flags & FOF_ALLOWUNDO) && above.empty(); // Explorer recurses only when it deletes permanently
+    // Explorer recurses only when it deletes permanently, and only after asking (RecursionConfirmed).
+    bool recycling = (flags & FOF_ALLOWUNDO) && (above.empty() || !RecursionConfirmed(operation, above));
     bool folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
     // Inside the Recycle Bin only whole items, never something within one.
     bool inRecycleBin = StrStrIW(path.c_str(), L"\\$Recycle.Bin\\") != nullptr;

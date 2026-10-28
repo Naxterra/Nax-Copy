@@ -7,6 +7,15 @@ if (args is ["--child-copy", var childSource, var childTarget])
     return 0;
 }
 
+// Child mode for the history test: a second process appending to the same history file at the same time.
+if (args is ["--child-history", var historyFile, var historyTag])
+{
+    JobHistory.FilePath = historyFile;
+    for (var i = 0; i < 200; i++)
+        JobHistory.Append(new HistoryEntry(DateTimeOffset.Now, CopyMode.Copy, JobState.Completed, false, historyTag, [$"{historyTag}-{i}"], 1, 1, 0, 0, 0, 1, 0.1, []));
+    return 0;
+}
+
 // dotnet run -- [--second-volume <folder on another drive>]
 // Everything happens under %TEMP%\NaxCopySmoke (and <folder>\NaxCopySmoke), which is deleted before and after.
 // Own pipe name, so the hand-off tests don't collide with a Nax-Copy that is running on this PC.
@@ -426,6 +435,31 @@ try
             await junk.WriteAsync(new byte[] { 40, 0, 0, 0, 1, 2, 3 });
         }
         Check(await HandoffProtocol.SendAsync(sent, TimeSpan.FromSeconds(8)), "server keeps working after a malformed client");
+
+        // Review 2026-10-28: an answer that came after the client gave up made Explorer and Nax-Copy both do the work.
+        // The client now confirms that it has the answer; without that byte the request is dropped.
+        received = null;
+        Check(await HandoffProtocol.SendAsync(sent, TimeSpan.FromSeconds(5)) && received is { ConfirmsAnswer: true }
+              && await received.Delivered.WaitAsync(TimeSpan.FromSeconds(5)),
+            "hand-off: a client that confirms the answer gets its request delivered");
+        async Task<HandoffRequest?> SendRaw(HandoffRequest request, bool confirm)
+        {
+            received = null;
+            using var raw = new System.IO.Pipes.NamedPipeClientStream(".", HandoffProtocol.PipeName, System.IO.Pipes.PipeDirection.InOut);
+            await raw.ConnectAsync(2000);
+            await raw.WriteAsync(HandoffProtocol.Serialize(request));
+            var answer = new byte[1];
+            await raw.ReadExactlyAsync(answer);
+            if (confirm)
+                await raw.WriteAsync(new byte[] { 1 });
+            return received; // closing without the byte is a client that gave up
+        }
+        var gaveUp = await SendRaw(sent with { ConfirmsAnswer = true }, confirm: false);
+        Check(gaveUp is not null && !await gaveUp.Delivered.WaitAsync(TimeSpan.FromSeconds(15)),
+            "hand-off: a request whose client closes before confirming the answer is not delivered");
+        var oldClient = await SendRaw(sent, confirm: false);
+        Check(oldClient is not null && await oldClient.Delivered.WaitAsync(TimeSpan.FromSeconds(5)),
+            "hand-off: a client of the old protocol (DiskLoom, an Explorer extension before 0.1.14) is delivered without confirming");
     }
 
     // Queue: two jobs on the same disk run one after the other
@@ -514,6 +548,29 @@ try
     Check(result.FilesCopied == 1 && new FileInfo(Path.Combine(replaceDir, "large.bin")).Length == 384L * 1024 * 1024 && !Directory.EnumerateFiles(replaceDir, "*.naxcopy-*.tmp").Any(),
         "replace that finishes: the new file is in place");
 
+    // Review 2026-10-28: replacing cleared read-only and hidden on the target before copying, so a cancelled replace
+    // left the user's kept file with changed attributes
+    var guardedDir = Path.Combine(root, "replace-attributes");
+    Directory.CreateDirectory(guardedDir);
+    var guardedTarget = Path.Combine(guardedDir, "large.bin");
+    File.WriteAllText(guardedTarget, "the original, read-only and hidden");
+    File.SetAttributes(guardedTarget, FileAttributes.ReadOnly | FileAttributes.Hidden);
+    using (var stopGuarded = new CancellationTokenSource())
+    {
+        var guardedJob = new CopyJob(new CopyRequest([Path.Combine(bigVerify, "large.bin")], guardedDir, CopyMode.Copy),
+            new CopyOptions { Conflict = ConflictPolicy.Overwrite, Tuning = smallLargeThreshold });
+        var guardedRun = guardedJob.RunAsync(stopGuarded.Token);
+        for (var i = 0; i < 2000 && guardedJob.Progress.Snapshot().BytesDone == 0 && !guardedRun.IsCompleted; i++)
+            await Task.Delay(1);
+        stopGuarded.Cancel();
+        result = await guardedRun;
+    }
+    var guardedAttributes = File.GetAttributes(guardedTarget);
+    Check(result.State == JobState.Cancelled && (guardedAttributes & (FileAttributes.ReadOnly | FileAttributes.Hidden)) == (FileAttributes.ReadOnly | FileAttributes.Hidden)
+          && File.ReadAllText(guardedTarget) == "the original, read-only and hidden",
+        $"replace cancelled half way: a read-only hidden original keeps its content and its attributes ({result.State}, {guardedAttributes})");
+    File.SetAttributes(guardedTarget, FileAttributes.Normal);
+
     // Review 2026-10-28: the temporary name "<name>.naxcopy-xxxxxxxx.tmp" pushed a 240-character name past 255
     var longNames = Path.Combine(root, "long-names");
     Directory.CreateDirectory(Path.Combine(longNames, "dst"));
@@ -551,6 +608,24 @@ try
         $"history: entries come back newest first with counts and errors ({history.Count})");
     JobHistory.Clear();
     Check(JobHistory.Load().Count == 0, "history: cleared");
+
+    // Review 2026-10-28: two instances appending at once could interleave or double lines
+    var sharedHistory = Path.Combine(root, "shared-history.jsonl");
+    var writers = new[] { "first", "second" }.Select(tag => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+    {
+        ArgumentList = { "--child-history", sharedHistory, tag },
+        UseShellExecute = false,
+        CreateNoWindow = true,
+    })!).ToList();
+    foreach (var writer in writers)
+        writer.WaitForExit();
+    var historyPath = JobHistory.FilePath;
+    JobHistory.FilePath = sharedHistory;
+    var sharedEntries = JobHistory.Load(1000);
+    JobHistory.FilePath = historyPath;
+    var sharedLines = File.ReadAllLines(sharedHistory);
+    Check(sharedLines.Length == 400 && sharedEntries.Count == 400 && sharedEntries.Select(static e => e.Sources[0]).Distinct().Count() == 400,
+        $"history: two processes appending at the same time give every entry exactly once, with no broken line ({sharedLines.Length} lines, {sharedEntries.Count} read)");
 
     // Settings export and import
     var transferDir = Path.Combine(root, "settings-transfer");
@@ -768,8 +843,33 @@ try
     await scopeRetry!.Completion!;
     for (var i = 0; i < 50 && !scopeRetry.IsFinished; i++)
         await Task.Delay(50);
-    Check(!File.Exists(Path.Combine(retryScope, "inner", "busy.txt")) && File.Exists(Path.Combine(retryScope, "inner", "new.txt")) && scopeRetry.Result is { Failures.Count: 0 },
-        "delete retry: the failed file goes, a file created since stays (and so do its folders)");
+    Check(!File.Exists(Path.Combine(retryScope, "inner", "busy.txt")) && File.Exists(Path.Combine(retryScope, "inner", "new.txt"))
+          && scopeRetry.Result is { Failures: [{ ErrorCode: 145 } kept] } && kept.Source == Path.Combine(retryScope, "inner"),
+        "delete retry: the failed file goes, a file created since stays, and its folder is reported as not empty");
+
+    // Review 2026-10-28: a folder that failed as "not empty" or was left by Explorer was retried as a whole, with
+    // whatever had been put into it since
+    var keptByExplorer = Path.Combine(root, "delete-retry-kept");
+    Directory.CreateDirectory(Path.Combine(keptByExplorer, "a"));
+    File.WriteAllText(Path.Combine(keptByExplorer, "keep.txt"), "not selected");
+    File.WriteAllText(Path.Combine(keptByExplorer, "a", "busy.txt"), "in use");
+    QueuedJob keptJob;
+    using (File.Open(Path.Combine(keptByExplorer, "a", "busy.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        keptJob = queueForDelete.Enqueue(new CopyRequest([Path.Combine(keptByExplorer, "a")], keptByExplorer, CopyMode.Delete),
+            new CopyOptions { RetryDelay = TimeSpan.FromMilliseconds(50), ExplorerIdleTimeout = TimeSpan.FromSeconds(1) });
+        await keptJob.Completion!;
+        for (var i = 0; i < 50 && !keptJob.IsFinished; i++)
+            await Task.Delay(50);
+    }
+    var keptRequest = JobQueue.DeleteRetryRequest(keptJob);
+    var keptRetry = queueForDelete.EnqueueRetry(keptJob, new CopyOptions());
+    await keptRetry!.Completion!;
+    for (var i = 0; i < 50 && !keptRetry.IsFinished; i++)
+        await Task.Delay(50);
+    Check(keptRequest is not null && !keptRequest.Sources.Contains(keptByExplorer, StringComparer.OrdinalIgnoreCase) && keptRequest.RemoveIfEmpty.Contains(keptByExplorer)
+          && File.Exists(Path.Combine(keptByExplorer, "keep.txt")) && !Directory.Exists(Path.Combine(keptByExplorer, "a")),
+        $"delete retry: a folder left with other content is only removed if empty, and that content stays ({string.Join(", ", keptRequest?.Sources ?? [])})");
     File.Delete(Path.Combine(retryScope, "inner", "new.txt"));
 
     // Review 2026-10-17: a folder that can't be read was skipped silently and showed up as its parent's "not empty"
@@ -804,17 +904,40 @@ try
     Check(firstCopy.Result is { Failures.Count: 1 } && File.Exists(Path.Combine(root, "copy-unreadable-dst", "copy-unreadable", "closed", "inside.txt")),
         "copy retry: a folder that couldn't be read is read again and copied");
 
-    // Recycle Bin item: content ($R…) and then its record ($I…); other items' records stay
-    var fakeBin = Path.Combine(root, "$RECYCLE.BIN", "S-1-5-21-test");
-    Directory.CreateDirectory(Path.Combine(fakeBin, "$RTEST01", "inner"));
-    File.WriteAllText(Path.Combine(fakeBin, "$RTEST01", "inner", "a.txt"), "a");
-    File.WriteAllText(Path.Combine(fakeBin, "$ITEST01"), "record");
-    File.WriteAllText(Path.Combine(fakeBin, "$IOTHER2"), "someone else's record");
-    Check(CopyJob.RecycleBinRecord(Path.Combine(fakeBin, "$RTEST01")) == Path.Combine(fakeBin, "$ITEST01") && CopyJob.RecycleBinRecord(Path.Combine(root, "plain", "$Rnot")) is null,
-        "recycle bin: record path of a bin item, none elsewhere");
-    result = await new CopyJob(new CopyRequest([Path.Combine(fakeBin, "$RTEST01")], "", CopyMode.Delete)).RunAsync();
-    Check(result.Failures.Count == 0 && !Directory.Exists(Path.Combine(fakeBin, "$RTEST01")) && !File.Exists(Path.Combine(fakeBin, "$ITEST01")) && File.Exists(Path.Combine(fakeBin, "$IOTHER2")),
-        "recycle bin: content and its record are removed, nothing else");
+    // Recycle Bin item: content ($R…) and then its record ($I…); other items' records stay. A real bin sits at the
+    // root of a drive, so the test bin is at the root of a SUBST letter.
+    var binVolume = Path.Combine(root, "bin-volume");
+    var fakeBinBackup = Path.Combine(root, "backup", "$RECYCLE.BIN", "S-1-5-21-test");
+    void MakeBinItems(string bin)
+    {
+        Directory.CreateDirectory(Path.Combine(bin, "$RTEST01", "inner"));
+        File.WriteAllText(Path.Combine(bin, "$RTEST01", "inner", "a.txt"), "a");
+        File.WriteAllText(Path.Combine(bin, "$ITEST01"), "record");
+        File.WriteAllText(Path.Combine(bin, "$IOTHER2"), "someone else's record");
+    }
+    Directory.CreateDirectory(binVolume);
+    var binLetter = Enumerable.Range('M', 14).Select(static c => $"{(char)c}:").First(static d => !Directory.Exists(d + "\\"));
+    void SubstBin(string arguments) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("subst.exe", arguments) { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+    SubstBin($"{binLetter} \"{binVolume}\"");
+    try
+    {
+        var fakeBin = Path.Combine(binLetter + "\\", "$RECYCLE.BIN", "S-1-5-21-test");
+        MakeBinItems(fakeBin);
+        Check(CopyJob.RecycleBinRecord(Path.Combine(fakeBin, "$RTEST01")) == Path.Combine(fakeBin, "$ITEST01") && CopyJob.RecycleBinRecord(Path.Combine(root, "plain", "$Rnot")) is null,
+            "recycle bin: record path of a bin item, none elsewhere");
+        result = await new CopyJob(new CopyRequest([Path.Combine(fakeBin, "$RTEST01")], "", CopyMode.Delete)).RunAsync();
+        Check(result.Failures.Count == 0 && !Directory.Exists(Path.Combine(fakeBin, "$RTEST01")) && !File.Exists(Path.Combine(fakeBin, "$ITEST01")) && File.Exists(Path.Combine(fakeBin, "$IOTHER2")),
+            "recycle bin: content and its record are removed, nothing else");
+    }
+    finally
+    {
+        SubstBin($"{binLetter} /D");
+    }
+    // Review 2026-10-28: in a copy of a bin folder elsewhere (a backup), deleting one item also took the $I file next to it
+    MakeBinItems(fakeBinBackup);
+    result = await new CopyJob(new CopyRequest([Path.Combine(fakeBinBackup, "$RTEST01")], "", CopyMode.Delete)).RunAsync();
+    Check(CopyJob.RecycleBinRecord(Path.Combine(fakeBinBackup, "$RTEST01")) is null && !Directory.Exists(Path.Combine(fakeBinBackup, "$RTEST01")) && File.Exists(Path.Combine(fakeBinBackup, "$ITEST01")),
+        "recycle bin: in a copy of a bin folder that isn't at a drive's root, only the selected item is deleted, not the file next to it");
 
     // Review 2026-10-27: a move onto the same file through a SUBST letter copied the file onto itself, the check
     // compared it with itself, and the "original" was deleted. Now the planner resolves the letter first.

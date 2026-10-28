@@ -16,6 +16,19 @@ public sealed record HandoffRequest(CopyMode Mode, string Destination, IReadOnly
 
     /// <summary>Sent by a second app instance started without files: the running one should show its window.</summary>
     public static HandoffRequest Activate { get; } = new(CopyMode.Copy, "", []);
+
+    /// <summary>
+    /// The client confirms with one more byte that it received the answer (mode flag 0x100). Clients up to 0.1.13 and
+    /// DiskLoom don't; servers up to 0.1.13 refuse the flag, and the client's caller then does the work itself.
+    /// </summary>
+    public bool ConfirmsAnswer { get; init; }
+
+    /// <summary>
+    /// Server side: true once the client has the answer "accepted" (and, if it confirms, has confirmed it). False
+    /// when it gave up before, for example because the answer came after its timeout: Explorer then does the work
+    /// itself, and Nax-Copy must not do it as well (review 2026-10-28).
+    /// </summary>
+    public Task<bool> Delivered { get; init; } = Task.FromResult(true);
 }
 
 /// <summary>
@@ -33,6 +46,9 @@ public static class HandoffProtocol
     public const uint MagicDelete = 0x3243584E; // "NXC2"
     private const int MaxMessageBytes = 64 * 1024 * 1024;
 
+    /// <summary>Mode flag: the client sends one more byte (1) once it has read the answer, see <see cref="HandoffRequest.ConfirmsAnswer"/>.</summary>
+    public const uint ConfirmsAnswerFlag = 0x100;
+
     /// <summary>
     /// NaxCopy-&lt;session&gt;, as the Explorer handler builds it. NAXCOPY_PIPE_SUFFIX (development only) gives a test
     /// instance its own pipe, so it runs next to the installed Nax-Copy instead of handing everything to it.
@@ -46,7 +62,7 @@ public static class HandoffProtocol
         using var writer = new BinaryWriter(stream, Encoding.Unicode);
         writer.Write(0u); // length, patched below
         writer.Write(request.Mode == CopyMode.Delete ? MagicDelete : Magic);
-        writer.Write(request.Mode == CopyMode.Delete && request.Confirm ? 3u : (uint)request.Mode);
+        writer.Write((request.Mode == CopyMode.Delete && request.Confirm ? 3u : (uint)request.Mode) | (request.ConfirmsAnswer ? ConfirmsAnswerFlag : 0u));
         WriteString(writer, request.Destination);
         writer.Write((uint)request.Sources.Count);
         foreach (var source in request.Sources)
@@ -76,7 +92,8 @@ public static class HandoffProtocol
         var magic = ReadUInt32(message);
         if (magic is not (Magic or MagicDelete))
             throw new InvalidDataException("Not a Nax-Copy hand-off message.");
-        var rawMode = ReadUInt32(message);
+        var flaggedMode = ReadUInt32(message);
+        var rawMode = flaggedMode & ~ConfirmsAnswerFlag;
         var mode = (magic, rawMode) switch
         {
             (Magic, 0) => CopyMode.Copy,
@@ -89,7 +106,7 @@ public static class HandoffProtocol
         var sources = new List<string>(Math.Min(count, 100_000));
         for (var i = 0; i < count; i++)
             sources.Add(ReadString(message));
-        return new HandoffRequest(mode, destination, sources) { Confirm = rawMode == 3 };
+        return new HandoffRequest(mode, destination, sources) { Confirm = rawMode == 3, ConfirmsAnswer = (flaggedMode & ConfirmsAnswerFlag) != 0 };
     }
 
     /// <summary>
@@ -107,9 +124,14 @@ public static class HandoffProtocol
             await pipe.ConnectAsync(timeoutSource.Token);
             if (!ServerIsCurrentUser(pipe))
                 return false;
-            await pipe.WriteAsync(Serialize(request), timeoutSource.Token);
+            await pipe.WriteAsync(Serialize(request with { ConfirmsAnswer = true }), timeoutSource.Token);
             var ack = new byte[1];
-            return await pipe.ReadAsync(ack, timeoutSource.Token) == 1 && ack[0] == 1;
+            if (await pipe.ReadAsync(ack, timeoutSource.Token) != 1 || ack[0] != 1)
+                return false;
+            // "I have the answer": only now may the server act on the request.
+            await pipe.WriteAsync(new byte[] { 1 }, timeoutSource.Token);
+            await pipe.FlushAsync(timeoutSource.Token);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or TimeoutException or UnauthorizedAccessException)
         {
@@ -201,15 +223,30 @@ public sealed class HandoffServer : IAsyncDisposable
 
             await using (pipe)
             {
+                // Whether the client got the answer. The app acts on an accepted request only once this is true, so a
+                // client that gave up waiting (and lets Explorer do the work) never gets the work done twice.
+                var delivered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 try
                 {
                     await pipe.WaitForConnectionAsync(_stop.Token);
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(5));
                     var request = await HandoffProtocol.ReadRequestAsync(pipe, timeout.Token);
-                    var accepted = request is not null && _onRequest(request); // no sources = "show your window"
+                    var accepted = request is not null && _onRequest(request with { Delivered = delivered.Task }); // no sources = "show your window"
                     await pipe.WriteAsync(new[] { accepted ? (byte)1 : (byte)0 }, timeout.Token);
                     await pipe.FlushAsync(timeout.Token);
+                    if (accepted && request!.ConfirmsAnswer)
+                    {
+                        // The client sends its byte right after reading the answer; ten seconds is far more than that takes.
+                        using var confirmTimeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        confirmTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                        var confirm = new byte[1];
+                        delivered.TrySetResult(await pipe.ReadAsync(confirm, confirmTimeout.Token) == 1 && confirm[0] == 1);
+                    }
+                    else
+                    {
+                        delivered.TrySetResult(accepted);
+                    }
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested)
                 {
@@ -218,6 +255,10 @@ public sealed class HandoffServer : IAsyncDisposable
                 catch (Exception ex) when (ex is IOException or OperationCanceledException or InvalidDataException or ArgumentOutOfRangeException or OverflowException)
                 {
                     // A broken or malformed client; the next one gets a fresh pipe.
+                }
+                finally
+                {
+                    delivered.TrySetResult(false); // no answer reached the client
                 }
             }
         }

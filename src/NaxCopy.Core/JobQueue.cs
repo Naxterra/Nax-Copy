@@ -73,15 +73,24 @@ public sealed class JobQueue
     {
         if (finished.Request.Mode != CopyMode.Delete || finished.Result is not { Failures.Count: > 0 } result)
             return null;
-        var failed = result.Failures.Select(static f => f.Source.TrimEnd('\\')).Where(static s => s.Length > 0 && Path.Exists(s))
+        // A folder that stayed because it wasn't empty (content added during the delete, or left by Explorer) or
+        // because it was replaced by a link is not deleted again with whatever is in it now: it is only removed if it
+        // is empty by then (review 2026-10-28). A folder that couldn't be read is deleted again, since its content was
+        // never seen and is what the user chose.
+        static bool OnlyIfEmpty(ItemFailure f) =>
+            f.ErrorCode == 145 /* ERROR_DIR_NOT_EMPTY */ || f.Kind is FailureKind.FolderLeftByExplorer or FailureKind.FolderChanged;
+        var keptFolders = result.Failures.Where(OnlyIfEmpty).Select(static f => f.Source.TrimEnd('\\')).Where(static s => s.Length > 0 && Directory.Exists(s))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var failed = result.Failures.Where(static f => !OnlyIfEmpty(f)).Select(static f => f.Source.TrimEnd('\\')).Where(static s => s.Length > 0 && Path.Exists(s))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         failed = failed.Where(item => !failed.Any(other => IsInside(item, other))).ToList(); // a failed folder covers what failed inside it
+        keptFolders.RemoveWhere(folder => failed.Any(other => IsInside(folder, other)));
         if (failed.Count == 0)
-            return null;
+            return null; // only kept folders: nothing to delete again; their failure stays on the card
 
         var roots = finished.Request.Sources.Select(static s => Path.GetFullPath(s).TrimEnd('\\')).Concat(finished.Request.RemoveIfEmpty).ToList();
-        var parents = new List<string>();
-        foreach (var item in failed)
+        var parents = new List<string>(keptFolders);
+        foreach (var item in failed.Concat(keptFolders))
         {
             var root = roots.Where(r => IsInside(item, r)).MaxBy(static r => r.Length);
             for (var parent = Path.GetDirectoryName(item); root is not null && parent is not null && parent.Length >= root.Length; parent = Path.GetDirectoryName(parent))

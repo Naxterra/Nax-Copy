@@ -54,11 +54,16 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Smoke tests failed.' }
     }
 
+    # The file version gets a fourth part, the number of commits: Windows Installer keeps a file of the same version,
+    # so a rebuilt package of the same release left the old binaries in place (review 2026-10-28).
+    $commits = [int](git -C $workspaceRoot rev-list --count HEAD 2>$null)
+    $fileVersion = "$Version.$commits"
+
     Reset-Directory $publishDirectory
-    & dotnet publish $appProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -o $publishDirectory
+    & dotnet publish $appProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -p:FileVersion=$fileVersion -o $publishDirectory
     if ($LASTEXITCODE -ne 0) { throw 'App publish failed.' }
     # The CLI shares the app's self-contained runtime in the same folder.
-    & dotnet publish $cliProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -o $publishDirectory
+    & dotnet publish $cliProject -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:Version=$Version -p:FileVersion=$fileVersion -o $publishDirectory
     if ($LASTEXITCODE -ne 0) { throw 'CLI publish failed.' }
 
     & (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell | Out-Null

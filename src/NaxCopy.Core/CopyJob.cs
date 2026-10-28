@@ -432,7 +432,6 @@ public sealed unsafe partial class CopyJob
                 // A retry replaces what its own earlier attempt created; anything else may be the user's file.
                 if (!file.Rename && Options.ReplaceableTargets?.Contains(target) == true)
                 {
-                    ClearBlockingAttributes(target);
                     overwrite = true;
                     continue;
                 }
@@ -449,7 +448,6 @@ public sealed unsafe partial class CopyJob
                     // "Replace" as the policy, or as an answer given with "apply to all" (review 2026-10-28).
                     if ((_conflictOverride >= 0 ? (ConflictPolicy)_conflictOverride : Options.Conflict) == ConflictPolicy.Overwrite)
                     {
-                        ClearBlockingAttributes(target);
                         overwrite = true;
                         continue;
                     }
@@ -469,7 +467,8 @@ public sealed unsafe partial class CopyJob
                         Fail(file, target, "A folder cannot replace an existing file.", code, state, kind: FailureKind.FolderReplacesFile);
                         return;
                     case ConflictAction.Overwrite:
-                        ClearBlockingAttributes(target);
+                        if (file.Rename)
+                            ClearBlockingAttributes(target); // a staged copy clears them only right before the swap (CopyOnce)
                         overwrite = true;
                         continue;
                 }
@@ -572,11 +571,51 @@ public sealed unsafe partial class CopyJob
             RemoveStaleStaging(target);
         var staging = StagingName(target);
         var code = CopyOnceDirect(file, staging, overwrite: false, state);
-        if (code == 0 && !Win32.MoveFileEx(Win32.Extended(staging), extendedTarget, overwrite ? Win32.MoveFileReplaceExisting : 0))
-            code = Marshal.GetLastPInvokeError();
+        if (code == 0)
+        {
+            // The file being replaced keeps its attributes until the new copy is complete: they are cleared only now
+            // (a read-only target can't be replaced) and put back if the swap fails (review 2026-10-28).
+            var cleared = overwrite ? ClearBlockingAttributesFor(extendedTarget) : null;
+            if (!Win32.MoveFileEx(Win32.Extended(staging), extendedTarget, overwrite ? Win32.MoveFileReplaceExisting : 0))
+            {
+                code = Marshal.GetLastPInvokeError();
+                if (cleared is { } original)
+                    RestoreAttributes(extendedTarget, original);
+            }
+        }
         if (code != 0)
             DeleteQuietly(staging);
         return code;
+    }
+
+    /// <summary>Clears read-only, hidden and system on a file; returns its attributes before, or null when nothing changed.</summary>
+    private static FileAttributes? ClearBlockingAttributesFor(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            const FileAttributes blocking = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
+            if ((attributes & blocking) == 0 || (attributes & FileAttributes.Directory) != 0)
+                return null;
+            File.SetAttributes(path, attributes & ~blocking);
+            return attributes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null; // gone or not readable: the swap reports the real error
+        }
+    }
+
+    private static void RestoreAttributes(string path, FileAttributes attributes)
+    {
+        try
+        {
+            File.SetAttributes(path, attributes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort; the file itself is untouched.
+        }
     }
 
     private const string StagingMarker = ".naxcopy-";

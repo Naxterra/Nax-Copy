@@ -90,6 +90,8 @@ public partial class App : Application
                 return;
             }
             _instance = this;
+            if (!IsElevated && InstalledHere())
+                AppDomain.CurrentDomain.ProcessExit += static (_, _) => RemoveUserDataIfUninstalled();
 
             Queue.QueuePerDisk = Settings.QueuePerDisk;
             Window = new MainWindow();
@@ -187,7 +189,7 @@ public partial class App : Application
             // Explorer talking and is refused (review 2026-10-27). Mode 3 asks the user first, so files are fine there.
             if (!request.Confirm && !request.Sources.All(IsLocalFolder))
                 return false;
-            return Accept(request.Confirm ? () => _ = ConfirmDeleteAsync(request) : (DispatcherQueueHandler)(() => CollectDelete(request)));
+            return Accept(request, request.Confirm ? () => _ = ConfirmDeleteAsync(request) : () => CollectDelete(request));
         }
         if (request.Sources.Count == 0)
         {
@@ -198,21 +200,30 @@ public partial class App : Application
         if (string.IsNullOrWhiteSpace(request.Destination) || !Path.IsPathFullyQualified(request.Destination)
             || !request.Sources.All(Path.IsPathFullyQualified))
             return false;
-        return Accept(() => Enqueue(request, handoffs: 1));
+        return Accept(request, () => Enqueue(request, handoffs: 1));
     }
 
     /// <summary>
-    /// Counts the hand-off as in flight and passes it to the UI thread. Refused while Nax-Copy is closing, or when the
-    /// UI thread is gone; Explorer then does the work itself.
+    /// Counts the hand-off as in flight and passes it to the UI thread, where it runs once the client has the answer
+    /// (<see cref="HandoffRequest.Delivered"/>); a client that gave up first lets Explorer do the work, so it is
+    /// dropped here. Refused while Nax-Copy is closing, or when the UI thread is gone; Explorer then does the work itself.
     /// </summary>
-    private static bool Accept(DispatcherQueueHandler work)
+    private static bool Accept(HandoffRequest request, Action work)
     {
         lock (ExitGate)
         {
             if (_exiting || _closeQuestionsOpen > 0)
                 return false;
             Interlocked.Increment(ref _handoffsInFlight);
-            if (Dispatcher.TryEnqueue(work))
+            if (Dispatcher.TryEnqueue(async () =>
+                {
+                    if (!await request.Delivered)
+                    {
+                        HandoffsDone(1);
+                        return;
+                    }
+                    work();
+                }))
                 return true;
             Interlocked.Decrement(ref _handoffsInFlight);
             return false;
@@ -472,6 +483,39 @@ public partial class App : Application
             // Fall back to the Windows UI language.
         }
         return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("de", StringComparison.OrdinalIgnoreCase) ? "de-DE" : "en-US";
+    }
+
+    /// <summary>This exe is the one the installer registered (not a development build somewhere else).</summary>
+    private static bool InstalledHere()
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"Software\NaxCopy");
+        return key?.GetValue("InstallFolder") is string folder && Environment.ProcessPath is { } exe
+            && string.Equals(Path.GetDirectoryName(exe)?.TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Nax-Copy was uninstalled while it ran (it stays open while a job runs, and the installer never kills it): the
+    /// uninstall removed this user's data folder and settings, and this instance would write them again on its way
+    /// out (history, settings, logs). So it removes them once more when it exits (review 2026-10-28). An upgrade
+    /// keeps the installer's registry values, so this only happens after a real uninstall.
+    /// </summary>
+    private static void RemoveUserDataIfUninstalled()
+    {
+        try
+        {
+            using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"Software\NaxCopy"))
+            {
+                if (key?.GetValue("InstallFolder") is not null || key?.GetValue("AppPath") is not null)
+                    return; // still installed (or an upgrade is in progress)
+            }
+            if (Directory.Exists(SettingsStore.DataDirectory))
+                Directory.Delete(SettingsStore.DataDirectory, recursive: true);
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\NaxCopy", throwOnMissingSubKey: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // Best effort while the process ends.
+        }
     }
 
     internal static void WriteCrashLog(Exception exception)

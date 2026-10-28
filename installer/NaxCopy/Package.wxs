@@ -32,6 +32,17 @@
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
+    <!--
+      An uninstall while Explorer holds NaxCopyShell.dll leaves the file to be deleted at the next restart. Installed
+      again before that restart, the new DLL would be written to the same path and then deleted by that pending
+      delete, and the Explorer integration would be gone without a word (review 2026-10-28). A fresh install is
+      therefore refused until Windows has restarted; upgrades and repairs are not affected.
+    -->
+    <Property Id="PENDINGRENAMES">
+      <RegistrySearch Id="PendingRenames" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Session Manager" Name="PendingFileRenameOperations" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT PENDINGRENAMES OR NOT (PENDINGRENAMES &gt;&lt; &quot;\NaxCopyShell.dll&quot;)" Message="!(loc.PendingRestart)" />
+
     <!-- Updates and repairs go to the folder chosen at first install, not back to the default. -->
     <Property Id="PREVIOUSINSTALLFOLDER">
       <RegistrySearch Id="PreviousInstallFolder" Root="HKLM" Key="Software\NaxCopy" Name="InstallFolder" Type="raw" Bitness="always64" />

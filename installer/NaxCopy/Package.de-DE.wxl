@@ -10,4 +10,5 @@
   <String Id="ShortcutDescription" Value="Kopieraufträge und Einstellungen" />
   <String Id="DeleteVerb" Value="Mit Nax-Copy löschen" />
   <String Id="ArpComments" Value="Übernimmt Kopieren, Einfügen und Ziehen im Explorer und kopiert viele kleine Dateien schnell." />
+  <String Id="PendingRestart" Value="Windows muss zuerst neu gestartet werden: Die vorige Deinstallation von Nax-Copy wird erst beim nächsten Neustart abgeschlossen und würde sonst die neu installierte Explorer-Erweiterung löschen." />
 </WixLocalization>
