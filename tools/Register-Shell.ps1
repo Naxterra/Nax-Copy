@@ -1,5 +1,5 @@
 <#
-  Registers the Nax-Copy Explorer handler for the current user (HKCU) — for development; the installer registers it in HKLM.
+  Registers the development build of the Nax-Copy Explorer handler for the current user (HKCU). The installer registers the release build in HKLM.
   The DLL is copied to a timestamped file, because Explorer keeps a loaded DLL locked.
   -AppPath is what the handler starts when no Nax-Copy is listening. -Unregister removes everything again.
 #>
@@ -23,7 +23,8 @@ Remove-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -ErrorAction Silently
 if ($Unregister) { 'Nax-Copy Explorer handler unregistered (HKCU).'; return }
 if (-not $AppPath -or -not (Test-Path $AppPath)) { throw "-AppPath must point to an existing executable." }
 
-$built = Join-Path (Split-Path $PSScriptRoot -Parent) 'shellext\handler\bin\NaxCopyShell.dll'
+& (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell -Dev | Out-Null # honours HKCU AppPath
+$built = Join-Path (Split-Path $PSScriptRoot -Parent) 'shellext\handler\bin\dev\NaxCopyShell.dll'
 $folder = Join-Path $env:LOCALAPPDATA 'NaxCopy\shell-dev'
 New-Item -ItemType Directory -Force $folder | Out-Null
 $dll = Join-Path $folder ("NaxCopyShell-{0:yyyyMMdd-HHmmss}.dll" -f (Get-Date))

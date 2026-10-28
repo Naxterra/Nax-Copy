@@ -52,8 +52,16 @@ static const UINT CommandMove = 2;
 static const DWORD HandoffMagic = 0x3143584E;       // "NXC1": copy and move
 static const DWORD HandoffMagicDelete = 0x3243584E; // "NXC2": delete. Nax-Copy 0.1.5 and older reject it (they read any
                                                     // mode but 1 as a copy), so Explorer deletes itself instead
-static const DWORD ConnectTimeoutMs = 8000;   // includes starting Nax-Copy.exe
-static const DWORD AckTimeoutMs = 5000;
+// The drop handler and the delete verb hand off on their own thread, so they can wait for a cold start of Nax-Copy.
+// The copy hook runs inside Explorer's delete and holds it up while it waits (up to 23 s before 0.1.14, review
+// 2026-10-27); a cold start takes 0.3 to 1.2 s, and when the hook gives up Explorer simply deletes the folder itself.
+struct Timeouts
+{
+    DWORD connectMs; // includes starting Nax-Copy.exe
+    DWORD ioMs;      // for the whole message and the answer together
+};
+static const Timeouts HandlerTimeouts = {8000, 5000};
+static const Timeouts HookTimeouts = {3000, 2000};
 
 namespace
 {
@@ -113,12 +121,17 @@ bool IntegrationEnabled()
     return RegistrySwitch(L"ExplorerIntegration");
 }
 
+// The installed DLL starts only the Nax-Copy.exe the installer wrote to HKLM. A development build (NAXCOPY_DEV, from
+// Build-ShellExt.ps1 -Dev, registered by Register-Shell.ps1) also honours HKCU, which any program of the user can
+// change, so the installed DLL must not (review 2026-10-27).
 std::wstring AppPath()
 {
+#ifdef NAXCOPY_DEV
     std::wstring path = ReadRegistryString(HKEY_CURRENT_USER, L"AppPath");
-    if (path.empty())
-        path = ReadRegistryString(HKEY_LOCAL_MACHINE, L"AppPath");
-    return path;
+    if (!path.empty())
+        return path;
+#endif
+    return ReadRegistryString(HKEY_LOCAL_MACHINE, L"AppPath");
 }
 
 std::wstring PipeName()
@@ -167,9 +180,50 @@ void AppendString(std::vector<BYTE>& buffer, const std::wstring& text)
     buffer.insert(buffer.end(), bytes, bytes + text.size() * sizeof(wchar_t));
 }
 
-HANDLE ConnectPipe(const std::wstring& name, bool allowLaunch)
+std::vector<BYTE> UserOfProcess(HANDLE process)
 {
-    ULONGLONG deadline = GetTickCount64() + ConnectTimeoutMs;
+    std::vector<BYTE> user;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token))
+        return user;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    if (size > 0)
+    {
+        user.resize(size);
+        if (!GetTokenInformation(token, TokenUser, user.data(), size, &size))
+            user.clear();
+    }
+    CloseHandle(token);
+    return user;
+}
+
+// The pipe name is known, so any program could create it first and collect the paths (or answer "accepted" and drop
+// them). The server must run as the same user as Explorer and be the Nax-Copy.exe that AppPath names (review 2026-10-27).
+bool ServerIsNaxCopy(HANDLE pipe, const std::wstring& app)
+{
+    ULONG serverId = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &serverId))
+        return false;
+    HANDLE server = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, serverId);
+    if (!server)
+        return false;
+    wchar_t image[MAX_PATH * 2];
+    DWORD length = _countof(image);
+    bool sameImage = QueryFullProcessImageNameW(server, 0, image, &length) && _wcsicmp(image, app.c_str()) == 0;
+    std::vector<BYTE> serverUser = UserOfProcess(server);
+    CloseHandle(server);
+    std::vector<BYTE> ownUser = UserOfProcess(GetCurrentProcess());
+    bool sameUser = !serverUser.empty() && !ownUser.empty()
+        && EqualSid(reinterpret_cast<TOKEN_USER*>(serverUser.data())->User.Sid, reinterpret_cast<TOKEN_USER*>(ownUser.data())->User.Sid);
+    if (!sameImage || !sameUser)
+        Log(L"pipe server refused: pid %lu, image \"%s\", same image=%d, same user=%d", serverId, sameImage ? L"" : image, sameImage, sameUser);
+    return sameImage && sameUser;
+}
+
+HANDLE ConnectPipe(const std::wstring& name, bool allowLaunch, DWORD timeoutMs)
+{
+    ULONGLONG deadline = GetTickCount64() + timeoutMs;
     bool launched = false;
     HANDLE started = nullptr; // the Nax-Copy.exe we launched; if it exits without listening, stop waiting
     auto finish = [&](HANDLE result) {
@@ -179,9 +233,16 @@ HANDLE ConnectPipe(const std::wstring& name, bool allowLaunch)
     };
     for (;;)
     {
-        HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        // Identification only: the server may learn who connects, but not act as Explorer's user.
+        HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
         if (pipe != INVALID_HANDLE_VALUE)
-            return finish(pipe);
+        {
+            if (ServerIsNaxCopy(pipe, AppPath()))
+                return finish(pipe);
+            CloseHandle(pipe);
+            return finish(INVALID_HANDLE_VALUE);
+        }
 
         DWORD error = GetLastError();
         if (error == ERROR_FILE_NOT_FOUND && allowLaunch && !launched)
@@ -253,9 +314,9 @@ enum : DWORD { ModeCopy = 0, ModeMove = 1, ModeDelete = 2, ModeDeleteAsk = 3 };
 // Message: magic, operation (0 copy, 1 move, 2 delete, 3 delete after asking), destination, count, sources; strings
 // are length-prefixed UTF-16. For a delete the destination is the folder to remove once it is empty, or "".
 // Nax-Copy answers one byte (1 = accepted) as soon as it has parsed the request.
-bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std::wstring>& sources)
+bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std::wstring>& sources, const Timeouts& timeouts = HandlerTimeouts)
 {
-    HANDLE pipe = ConnectPipe(PipeName(), true);
+    HANDLE pipe = ConnectPipe(PipeName(), true, timeouts.connectMs);
     if (pipe == INVALID_HANDLE_VALUE)
         return false;
 
@@ -274,9 +335,11 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
 
     DWORD length = static_cast<DWORD>(message.size());
     BYTE ack = 0;
-    bool accepted = OverlappedIo(pipe, true, &length, sizeof(length), AckTimeoutMs)
-        && OverlappedIo(pipe, true, message.data(), length, AckTimeoutMs)
-        && OverlappedIo(pipe, false, &ack, 1, AckTimeoutMs)
+    ULONGLONG deadline = GetTickCount64() + timeouts.ioMs;
+    auto left = [&] { ULONGLONG now = GetTickCount64(); return now >= deadline ? 0ul : static_cast<DWORD>(deadline - now); };
+    bool accepted = OverlappedIo(pipe, true, &length, sizeof(length), left())
+        && OverlappedIo(pipe, true, message.data(), length, left())
+        && OverlappedIo(pipe, false, &ack, 1, left())
         && ack == 1;
     CloseHandle(pipe);
     static const wchar_t* names[] = {L"copy", L"move", L"delete", L"delete (ask)"};
@@ -352,7 +415,7 @@ void StartOperation(bool move, HWND owner, const std::wstring& destination, cons
 
 // ---- permanent deletes (copy hook) ----
 
-// Folders Explorer deletes itself, per operation (its progress window). A folder reported below one of them is
+// Folders Explorer deletes itself, per operation (see Operation below). A folder reported below one of them is
 // Explorer recursing, i.e. deleting that folder permanently. An operation whose hand-off failed takes nothing over.
 // A window handle can outlive one operation (one progress window shows several), so each kept folder also carries its
 // file ID: a folder recycled earlier and created again at the same path is a different folder, and something recycled
@@ -387,15 +450,40 @@ FileIdentity IdentityOf(const std::wstring& path)
     return identity;
 }
 
-struct KeptFolder
+// One delete operation: Explorer runs each on its own thread, and the window alone is not enough, because a later
+// operation from the same Explorer window (a Del inside a folder that stayed after "No") reported the same window and
+// was taken for Explorer recursing, which turned a recycle into a permanent delete (review 2026-10-27). The entries
+// also expire: an operation that waits longer than this for an answer only loses the take-over (Explorer deletes itself).
+struct Operation
 {
     HWND window;
+    DWORD thread;
+
+    bool operator==(const Operation& other) const { return window == other.window && thread == other.thread; }
+};
+
+Operation CurrentOperation(HWND window)
+{
+    return {window, GetCurrentThreadId()};
+}
+
+static const ULONGLONG KeptLifetimeMs = 15 * 60 * 1000;
+
+struct KeptFolder
+{
+    Operation operation;
     std::wstring path;
     FileIdentity identity;
+    ULONGLONG kept;
+};
+struct FailedOperation
+{
+    Operation operation;
+    ULONGLONG failed;
 };
 SRWLOCK g_deleteLock = SRWLOCK_INIT;
 std::vector<KeptFolder> g_kept;
-std::vector<HWND> g_failedOperations;
+std::vector<FailedOperation> g_failedOperations;
 
 bool IsInside(const std::wstring& path, const std::wstring& folder)
 {
@@ -403,13 +491,14 @@ bool IsInside(const std::wstring& path, const std::wstring& folder)
         && CompareStringOrdinal(path.c_str(), static_cast<int>(folder.size()), folder.c_str(), static_cast<int>(folder.size()), TRUE) == CSTR_EQUAL;
 }
 
-// The deepest kept folder above path that is still the same folder (same file ID) as when it was kept.
-std::wstring KeptFolderAbove(HWND window, const std::wstring& path)
+// The deepest folder this operation kept above path that is still the same folder (same file ID) as when it was kept.
+std::wstring KeptFolderAbove(const Operation& operation, const std::wstring& path)
 {
     std::vector<KeptFolder> candidates;
+    ULONGLONG now = GetTickCount64();
     AcquireSRWLockShared(&g_deleteLock);
     for (const auto& kept : g_kept)
-        if (kept.window == window && IsInside(path, kept.path))
+        if (kept.operation == operation && now - kept.kept < KeptLifetimeMs && IsInside(path, kept.path))
             candidates.push_back(kept);
     ReleaseSRWLockShared(&g_deleteLock);
 
@@ -420,37 +509,50 @@ std::wstring KeptFolderAbove(HWND window, const std::wstring& path)
     return deepest;
 }
 
-void Keep(HWND window, const std::wstring& path)
+void Keep(const Operation& operation, const std::wstring& path)
 {
     FileIdentity identity = IdentityOf(path);
+    ULONGLONG now = GetTickCount64();
     AcquireSRWLockExclusive(&g_deleteLock);
-    g_kept.push_back({window, path, identity});
+    std::erase_if(g_kept, [&](const KeptFolder& kept) { return now - kept.kept >= KeptLifetimeMs; });
+    g_kept.push_back({operation, path, identity, now});
     if (g_kept.size() > 512)
         g_kept.erase(g_kept.begin());
     ReleaseSRWLockExclusive(&g_deleteLock);
 }
 
-bool OperationFailed(HWND window)
+// A top-level item (nothing kept above it): whatever this window and thread kept before belongs to an earlier
+// operation that reused the thread, or to an earlier item whose recursion is over. At worst a later recursion is left
+// to Explorer, never a recycle turned into a permanent delete.
+void ForgetOperation(const Operation& operation)
+{
+    AcquireSRWLockExclusive(&g_deleteLock);
+    std::erase_if(g_kept, [&](const KeptFolder& kept) { return kept.operation == operation; });
+    ReleaseSRWLockExclusive(&g_deleteLock);
+}
+
+bool OperationFailed(const Operation& operation)
 {
     bool failed = false;
+    ULONGLONG now = GetTickCount64();
     AcquireSRWLockShared(&g_deleteLock);
-    for (HWND failedWindow : g_failedOperations)
-        failed = failed || failedWindow == window;
+    for (const auto& entry : g_failedOperations)
+        failed = failed || (entry.operation == operation && now - entry.failed < KeptLifetimeMs);
     ReleaseSRWLockShared(&g_deleteLock);
     return failed;
 }
 
-void MarkOperationFailed(HWND window)
+void MarkOperationFailed(const Operation& operation)
 {
     AcquireSRWLockExclusive(&g_deleteLock);
-    g_failedOperations.push_back(window);
+    g_failedOperations.push_back({operation, GetTickCount64()});
     if (g_failedOperations.size() > 64)
         g_failedOperations.erase(g_failedOperations.begin());
     ReleaseSRWLockExclusive(&g_deleteLock);
 }
 
 // explorer.exe only: other programs deleting through the shell expect the folder to be gone when the call returns.
-// HKCU\Software\NaxCopy\DeleteHookTestProcess names one more process (tests only).
+// In a development build, HKCU\Software\NaxCopy\DeleteHookTestProcess names one more process (tests only).
 bool DeleteProcessAllowed()
 {
     wchar_t process[MAX_PATH] = L"";
@@ -458,8 +560,12 @@ bool DeleteProcessAllowed()
     const wchar_t* name = PathFindFileNameW(process);
     if (_wcsicmp(name, L"explorer.exe") == 0)
         return true;
+#ifdef NAXCOPY_DEV
     std::wstring test = ReadRegistryString(HKEY_CURRENT_USER, L"DeleteHookTestProcess");
     return !test.empty() && _wcsicmp(name, test.c_str()) == 0;
+#else
+    return false;
+#endif
 }
 
 // X:\$RECYCLE.BIN\<SID>\$Rxxxxxx: the content of one Recycle Bin item (its record is the $Ixxxxxx next to it).
@@ -485,24 +591,27 @@ UINT DecideDelete(HWND window, UINT flags, const wchar_t* source, DWORD attribut
     if (!source || !*source || !window || !DeleteProcessAllowed())
         return IDYES;
     std::wstring path = source;
-    std::wstring above = KeptFolderAbove(window, path);
+    Operation operation = CurrentOperation(window);
+    std::wstring above = KeptFolderAbove(operation, path);
+    if (above.empty())
+        ForgetOperation(operation);
     bool recycling = (flags & FOF_ALLOWUNDO) && above.empty(); // Explorer recurses only when it deletes permanently
     bool folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
     // Inside the Recycle Bin only whole items, never something within one.
     bool inRecycleBin = StrStrIW(path.c_str(), L"\\$Recycle.Bin\\") != nullptr;
     bool binItem = inRecycleBin && above.empty() && IsRecycleBinItem(path);
     if (recycling || !folder || !IntegrationEnabled() || !RegistrySwitch(L"DeleteIntegration") || AppPath().empty()
-        || OperationFailed(window) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || (inRecycleBin && !binItem))
+        || OperationFailed(operation) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || (inRecycleBin && !binItem))
     {
-        Keep(window, path);
+        Keep(operation, path);
         Log(L"delete left to Explorer: \"%s\" flags=0x%X recycling=%d window=%p above=\"%s\"", path.c_str(), flags, recycling, window, above.c_str());
         return IDYES;
     }
     Log(L"delete taken over: \"%s\" flags=0x%X window=%p above=\"%s\"", path.c_str(), flags, window, above.c_str());
-    if (HandOff(ModeDelete, above, {path}))
+    if (HandOff(ModeDelete, above, {path}, HookTimeouts))
         return IDNO; // Explorer skips the folder; Nax-Copy deletes it
-    MarkOperationFailed(window);
-    Keep(window, path);
+    MarkOperationFailed(operation);
+    Keep(operation, path);
     return IDYES;
 }
 } // namespace

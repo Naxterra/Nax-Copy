@@ -1,13 +1,15 @@
 <#
   Builds a native Explorer extension with the Visual Studio C++ tools (x64, static CRT).
   Usage: pwsh tools/Build-ShellExt.ps1 -Name probe
+  -Dev builds the development variant into bin\dev: it honours the HKCU values AppPath and DeleteHookTestProcess,
+  which the installed DLL ignores. Register-Shell.ps1 registers that variant.
 #>
-param([string]$Name = 'probe', [string]$OutputName = 'NaxCopyProbe')
+param([string]$Name = 'probe', [string]$OutputName = 'NaxCopyProbe', [switch]$Dev)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $root "shellext\$Name"
-$output = Join-Path $source 'bin'
+$output = Join-Path $source ($Dev ? 'bin\dev' : 'bin')
 New-Item -ItemType Directory -Force $output | Out-Null
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -18,7 +20,9 @@ $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 $cpp = (Get-ChildItem $source -Filter *.cpp | ForEach-Object { "`"$($_.FullName)`"" }) -join ' '
 $def = (Get-ChildItem $source -Filter *.def | Select-Object -First 1).FullName
 $libs = 'shlwapi.lib shell32.lib ole32.lib user32.lib advapi32.lib'
-$cl = "cl /nologo /LD /O2 /MT /EHsc /W4 /WX /permissive- /std:c++20 /DUNICODE /D_UNICODE /Fo`"$output\\`" $cpp " +
+# /utf-8: the sources are UTF-8 without a byte order mark; without it the German texts were read in the ANSI code page.
+$defines = '/DUNICODE /D_UNICODE' + ($Dev ? ' /DNAXCOPY_DEV' : '')
+$cl = "cl /nologo /LD /O2 /MT /EHsc /W4 /WX /permissive- /std:c++20 /utf-8 $defines /Fo`"$output\\`" $cpp " +
       "/link /DEF:`"$def`" $libs /OUT:`"$output\$OutputName.dll`" /IMPLIB:`"$output\$OutputName.lib`""
 
 cmd /c "set `"PATH=$(Split-Path $vswhere);%PATH%`" && `"$vcvars`" >nul && $cl"
