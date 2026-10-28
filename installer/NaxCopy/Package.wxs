@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix
     xmlns="http://wixtoolset.org/schemas/v4/wxs"
-    xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+    xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+    xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
       Name="Nax-Copy"
       Manufacturer="Naxterra"
@@ -15,7 +16,7 @@
 
     <!--
       Install the new version first, then remove the old one. Components keep their GUIDs, so the old version's
-      removal leaves shared files alone — above all NaxCopyShell.dll, which Explorer keeps loaded. Removing it from
+      removal leaves shared files alone, above all NaxCopyShell.dll, which Explorer keeps loaded. Removing it from
       the old version would make Windows Installer offer to close Explorer (0.1.4: that left Explorer without a
       taskbar, because an elevated installer can't restart the user's Explorer).
     -->
@@ -113,6 +114,18 @@
         <RegistryValue Root="HKCU" Key="Software\NaxCopy\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
 
+      <!--
+        A real uninstall (not the removal of the old version during an upgrade) removes the uninstalling user's
+        settings, switches, history and logs: HKCU\Software\NaxCopy and %LOCALAPPDATA%\NaxCopy. A per-machine
+        installer can't reach other users' profiles. The stable GUID keeps an upgrade from removing them, because the
+        new version still uses the component when the old one is removed.
+      -->
+      <Component Id="UserDataCleanup" Directory="INSTALLFOLDER" Guid="{BCE8ADBD-3823-4FE5-9EBD-58A9E9A1712A}">
+        <RegistryValue Root="HKCU" Key="Software\NaxCopy\Installer" Name="UserDataCleanup" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveRegistryKey Id="RemoveUserSettings" Root="HKCU" Key="Software\NaxCopy" Action="removeOnUninstall" />
+        <util:RemoveFolderEx Id="RemoveUserData" On="uninstall" Property="NAXCOPYUSERDATA" />
+      </Component>
+
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.Publish)\**">
         <Exclude Files="!(bindpath.Publish)\Nax-Copy.exe" />
         <Exclude Files="!(bindpath.Publish)\NaxCopyShell.dll" />
@@ -125,10 +138,18 @@
     <Property Id="ARPCOMMENTS" Value="!(loc.ArpComments)" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 
+    <!-- Only on a real uninstall; empty otherwise, and RemoveFolderEx then removes nothing. -->
+    <SetProperty Id="NAXCOPYUSERDATA" Value="[LocalAppDataFolder]NaxCopy\" Before="CostInitialize" Sequence="execute"
+        Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+
     <!--
-      Never close applications. A file in use (NaxCopyShell.dll in Explorer, Nax-Copy.exe while it runs) is replaced at
-      the next restart instead: no Restart Manager, no files-in-use dialog (see the UI below), no restart prompt.
+      Never close Explorer. A file in use there (NaxCopyShell.dll) is replaced at the next restart instead: no Restart
+      Manager, no files-in-use dialog (see the UI below), no restart prompt.
+      Nax-Copy itself is asked to close (WM_CLOSE, as when the user closes its window) before files are replaced, so an
+      upgrade doesn't leave an old Nax-Copy.exe running next to new files (review 2026-10-27). It is never killed: with
+      a job running it asks the user, and if it stays open its files are replaced at the next restart as before.
     -->
+    <util:CloseApplication Id="CloseNaxCopy" Target="Nax-Copy.exe" CloseMessage="yes" ElevatedCloseMessage="yes" RebootPrompt="no" Timeout="10" />
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <Property Id="REBOOT" Value="ReallySuppress" />
 
