@@ -28,4 +28,4 @@ This list names what Nax-Copy must never do. Every release report marks each ite
 
 14. Nax-Copy must never crash or hang explorer.exe.
 15. The installer must never close or restart Explorer, and an upgrade must never leave Explorer without its shell.
-16. An uninstall must never leave registry entries, the Explorer extension, the copy hook, the context-menu verb or program files behind.
+16. An uninstall must never leave registry entries, the Explorer extension, the copy hook, the context-menu verb or program files behind. The settings, history and logs of the user who uninstalls are removed too; other users' profiles keep theirs, because a per-machine installer can't reach them.
