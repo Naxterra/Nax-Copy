@@ -11,8 +11,11 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.1.13',
-    [switch]$SkipTests
+    [string]$Version = '0.1.14',
+    [switch]$SkipTests,
+    # A folder on another fixed NTFS drive for the cross-drive tests. Without it, the first such drive is used, and the
+    # build fails when there is none: a release must not skip the moves between drives.
+    [string]$SecondVolume
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +40,17 @@ function Reset-Directory([string]$Path) {
 Push-Location $workspaceRoot
 try {
     if (-not $SkipTests) {
-        & dotnet run --project $testsProject -c Release
+        $tempDrive = [IO.Path]::GetPathRoot([IO.Path]::GetTempPath())
+        if (-not $SecondVolume) {
+            $SecondVolume = [IO.DriveInfo]::GetDrives() |
+                Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady -and $_.DriveFormat -eq 'NTFS' -and $_.AvailableFreeSpace -gt 2GB -and $_.Name -ne $tempDrive } |
+                Select-Object -First 1 -ExpandProperty Name
+            if (-not $SecondVolume) { throw 'The cross-drive tests need a second fixed NTFS drive with 2 GB free; pass -SecondVolume <folder>.' }
+        }
+        if ([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($SecondVolume)) -eq $tempDrive) {
+            throw '-SecondVolume must be on another drive than the temporary folder.'
+        }
+        & dotnet run --project $testsProject -c Release -- --second-volume $SecondVolume
         if ($LASTEXITCODE -ne 0) { throw 'Smoke tests failed.' }
     }
 

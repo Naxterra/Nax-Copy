@@ -1,7 +1,7 @@
 <#
   Delete benchmark: Explorer's engine (SHFileOperation, permanent, no UI) against nxcopy delete with different worker
   counts. Each run deletes a fresh robocopy clone of a generated tree under -Root.
-  The clone is made by a robocopy started through WMI, i.e. by an unrelated process: virus scanners (Bitdefender)
+  The clone is made by a robocopy started through WMI, i.e. by an unrelated process: some virus scanners
   let a program delete files its own process tree created without the per-file check they do on everything else,
   so a clone made by this script's own robocopy would measure the wrong thing.
   pwsh tools/Bench-Delete.ps1 -Root <empty folder> [-Files 10000] [-Threads 1,16] [-Runs explorer,nxcopy]
