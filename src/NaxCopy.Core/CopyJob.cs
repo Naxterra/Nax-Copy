@@ -295,7 +295,8 @@ public sealed unsafe partial class CopyJob
         var overwrite = false;
         var attempt = 0;
         var deviceRetries = 0;
-        var leftPartial = false; // a direct copy (small file, no conflict) was cut off by a lost drive
+        // Direct copies (small file, no conflict) cut off by a lost drive: the target each may have left, and when it ran.
+        List<(string Target, DateTime From, DateTime To)>? cutOff = null;
 
         while (true)
         {
@@ -306,6 +307,7 @@ public sealed unsafe partial class CopyJob
             }
 
             int code;
+            var attemptStarted = DateTime.UtcNow;
             // A large file counts as copying from its first chunk to its last (OnLargeFileProgress): opening and
             // preparing a 2 GB file on a USB disk, and closing it, take a moment with no bytes moving, which made the
             // copy rate dip at every file and start near 0. Everything else counts for the whole call.
@@ -343,9 +345,11 @@ public sealed unsafe partial class CopyJob
                     return;
                 }
                 // A retry replaces what its own earlier attempt created; anything else may be the user's file. That
-                // includes the partial file of a direct copy cut off by a lost drive: the copy started with "fail if
-                // it exists", so the target wasn't there before, and it can't remove its output from a vanished drive.
-                if (!file.Rename && (leftPartial || Options.ReplaceableTargets?.Contains(target) == true))
+                // includes the partial file of a direct copy cut off by a lost drive (it can't remove its output from a
+                // vanished drive), but only a file created while that attempt ran: the drive may have been away for
+                // minutes, and the file there now may be someone else's or come from another disk (review 2026-10-28).
+                if (!file.Rename && ((cutOff?.Any(cut => cut.Target == target && CreatedDuring(target, cut.From, cut.To)) == true)
+                                     || Options.ReplaceableTargets?.Contains(target) == true))
                 {
                     ClearBlockingAttributes(target);
                     overwrite = true;
@@ -376,7 +380,8 @@ public sealed unsafe partial class CopyJob
             if (IsDeviceLost(code, file.Source, target) && deviceRetries++ < MaxDeviceRetries)
             {
                 // A staged copy left at most a temporary file; a direct one may have left a partial target.
-                leftPartial |= !file.Rename && !overwrite && file.Size < _tuning.LargeFileThreshold;
+                if (!file.Rename && !overwrite && file.Size < _tuning.LargeFileThreshold)
+                    (cutOff ??= []).Add((target, attemptStarted, DateTime.UtcNow));
                 if (!WaitForDevices(file.Source, target))
                     return; // cancelled while waiting
                 continue;
@@ -548,6 +553,20 @@ public sealed unsafe partial class CopyJob
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Left over; a later copy of a large file to this name removes it.
+        }
+    }
+
+    /// <summary>True when the file at <paramref name="path"/> was created between the two times (with 2 s slack for coarse file-system clocks).</summary>
+    private static bool CreatedDuring(string path, DateTime fromUtc, DateTime toUtc)
+    {
+        try
+        {
+            var created = File.GetCreationTimeUtc(Win32.Extended(path));
+            return created >= fromUtc.AddSeconds(-2) && created <= toUtc.AddSeconds(2);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

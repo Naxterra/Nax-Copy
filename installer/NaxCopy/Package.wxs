@@ -138,8 +138,11 @@
     <Property Id="ARPCOMMENTS" Value="!(loc.ArpComments)" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 
-    <!-- Only on a real uninstall; empty otherwise, and RemoveFolderEx then removes nothing. -->
-    <SetProperty Id="NAXCOPYUSERDATA" Value="[LocalAppDataFolder]NaxCopy\" Before="CostInitialize" Sequence="execute"
+    <!--
+      Only on a real uninstall; empty otherwise, and RemoveFolderEx then removes nothing. Scheduled explicitly before
+      RemoveFolderEx's own action, which reads the property; both run before CostInitialize, and nothing else orders them.
+    -->
+    <SetProperty Id="NAXCOPYUSERDATA" Value="[LocalAppDataFolder]NaxCopy\" Before="Wix4RemoveFoldersEx_X64" Sequence="execute"
         Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <!--

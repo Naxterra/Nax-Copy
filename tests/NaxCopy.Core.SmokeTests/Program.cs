@@ -862,6 +862,34 @@ try
             Subst($"{letter} /D");
         }
 
+        // Review 2026-10-28: after a lost drive, a file at the target was replaced without asking, even one that
+        // appeared while the drive was away (another program, or another disk under the same letter)
+        Subst($"{letter} \"{substTarget}\"");
+        try
+        {
+            var appearedJob = new CopyJob(new CopyRequest([manyFiles], letter + "\\dst2", CopyMode.Copy),
+                new CopyOptions { Conflict = ConflictPolicy.Skip, Tuning = new CopyTuning(2, 1, CopyTuning.DefaultLargeFileThreshold, false) });
+            var appearedRun = appearedJob.RunAsync();
+            for (var i = 0; i < 5000 && appearedJob.Progress.Snapshot().FilesDone < 200; i++)
+                await Task.Delay(1);
+            Subst($"{letter} /D");
+            for (var i = 0; i < 100 && appearedJob.Progress.Snapshot().WaitingFor is null; i++)
+                await Task.Delay(50);
+            await Task.Delay(3000); // later than any cut-off attempt, with room for the 2 s slack
+            var underlying = Path.Combine(substTarget, "dst2", "many");
+            var planted = Directory.GetFiles(manyFiles).Select(f => Path.Combine(underlying, Path.GetFileName(f))).Where(t => !File.Exists(t)).ToList();
+            foreach (var target in planted)
+                File.WriteAllText(target, "the user's own file");
+            Subst($"{letter} \"{substTarget}\"");
+            result = await appearedRun;
+            Check(planted.Count > 0 && planted.All(t => File.ReadAllText(t) == "the user's own file") && result.Failures.Count == 0,
+                $"lost drive: a file that appeared at the target while the drive was away is not replaced without asking ({planted.Count} planted, {result.FilesCopied} copied, {result.Failures.Count} failed)");
+        }
+        finally
+        {
+            Subst($"{letter} /D");
+        }
+
         var crossSrc = Path.Combine(root, "cross-src");
         CopyDirectory(src, crossSrc);
         var crossCount = Directory.EnumerateFiles(crossSrc, "*", SearchOption.AllDirectories).Count();

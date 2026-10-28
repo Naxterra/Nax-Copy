@@ -111,17 +111,19 @@ public partial class App : Application
     // the process (review 2026-10-27).
     private static readonly Lock ExitGate = new();
     private static bool _exiting;
-    private static bool _closeQuestionOpen;
+    private static int _closeQuestionsOpen;
     private static App? _instance;
 
     /// <summary>
-    /// While the "close anyway?" question is open, hand-offs are refused as if Nax-Copy were closing already: one
-    /// accepted during the question would be acknowledged to Explorer and then cancelled or lost when the user confirms.
+    /// While a "close anyway?" question is open or waiting to be shown, hand-offs are refused as if Nax-Copy were
+    /// closing already: one accepted during the question would be acknowledged to Explorer and then cancelled or lost
+    /// when the user confirms. A count, because a second close (a click plus the installer's WM_CLOSE) queues a second
+    /// question, and answering the first must not reopen hand-offs while the second is still to come.
     /// </summary>
     public static void SetCloseQuestionOpen(bool open)
     {
         lock (ExitGate)
-            _closeQuestionOpen = open;
+            _closeQuestionsOpen = Math.Max(0, _closeQuestionsOpen + (open ? 1 : -1));
     }
 
     /// <summary>
@@ -188,7 +190,7 @@ public partial class App : Application
     {
         lock (ExitGate)
         {
-            if (_exiting || _closeQuestionOpen)
+            if (_exiting || _closeQuestionsOpen > 0)
                 return false;
             Interlocked.Increment(ref _handoffsInFlight);
             if (Dispatcher.TryEnqueue(work))

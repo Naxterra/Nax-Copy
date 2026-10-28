@@ -32,6 +32,7 @@
 #include <shobjidl.h>
 #include <cstdarg>
 #include <cstdio>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
@@ -55,14 +56,17 @@ static const DWORD HandoffMagicDelete = 0x3243584E; // "NXC2": delete. Nax-Copy 
 // The drop handler and the delete verb hand off on their own thread, so they can wait for a cold start of Nax-Copy.
 // The copy hook runs inside Explorer's delete and holds it up while it waits (up to 23 s before 0.1.14, review
 // 2026-10-27). A cold start took 0.3 to 1.2 s, and 2.2 s right after an install, so the hook allows 5 s for it; when
-// it gives up, Explorer simply deletes the folder itself.
+// it gives up, Explorer simply deletes the folder itself. The answer gets its own, longer budget than the message:
+// Nax-Copy may have accepted the folder already, and an answer that came too late made Explorer delete it as well
+// (review 2026-10-28).
 struct Timeouts
 {
     DWORD connectMs; // includes starting Nax-Copy.exe
-    DWORD ioMs;      // for the whole message and the answer together
+    DWORD writeMs;   // for the whole message
+    DWORD ackMs;     // for the one-byte answer
 };
-static const Timeouts HandlerTimeouts = {8000, 5000};
-static const Timeouts HookTimeouts = {5000, 2000};
+static const Timeouts HandlerTimeouts = {8000, 5000, 5000};
+static const Timeouts HookTimeouts = {5000, 1000, 3000};
 
 namespace
 {
@@ -199,8 +203,22 @@ std::vector<BYTE> UserOfProcess(HANDLE process)
     return user;
 }
 
+// The path Windows really uses for a file (short names, SUBST letters and junctions resolved, volume as GUID), or "".
+std::wstring FinalPathOf(const wchar_t* path)
+{
+    HANDLE file = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return L"";
+    wchar_t final[MAX_PATH * 2];
+    DWORD length = GetFinalPathNameByHandleW(file, final, _countof(final), VOLUME_NAME_GUID);
+    CloseHandle(file);
+    return length > 0 && length < _countof(final) ? std::wstring(final, length) : std::wstring();
+}
+
 // The pipe name is known, so any program could create it first and collect the paths (or answer "accepted" and drop
 // them). The server must run as the same user as Explorer and be the Nax-Copy.exe that AppPath names (review 2026-10-27).
+// The paths are compared as written first and then as the files they lead to, because AppPath may name the exe through
+// a short name, a SUBST letter or a junction while the process reports the long, resolved path (review 2026-10-28).
 bool ServerIsNaxCopy(HANDLE pipe, const std::wstring& app)
 {
     ULONG serverId = 0;
@@ -211,7 +229,8 @@ bool ServerIsNaxCopy(HANDLE pipe, const std::wstring& app)
         return false;
     wchar_t image[MAX_PATH * 2];
     DWORD length = _countof(image);
-    bool sameImage = QueryFullProcessImageNameW(server, 0, image, &length) && _wcsicmp(image, app.c_str()) == 0;
+    bool sameImage = QueryFullProcessImageNameW(server, 0, image, &length)
+        && (_wcsicmp(image, app.c_str()) == 0 || (!app.empty() && !FinalPathOf(image).empty() && _wcsicmp(FinalPathOf(image).c_str(), FinalPathOf(app.c_str()).c_str()) == 0));
     std::vector<BYTE> serverUser = UserOfProcess(server);
     CloseHandle(server);
     std::vector<BYTE> ownUser = UserOfProcess(GetCurrentProcess());
@@ -336,11 +355,11 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
 
     DWORD length = static_cast<DWORD>(message.size());
     BYTE ack = 0;
-    ULONGLONG deadline = GetTickCount64() + timeouts.ioMs;
+    ULONGLONG deadline = GetTickCount64() + timeouts.writeMs;
     auto left = [&] { ULONGLONG now = GetTickCount64(); return now >= deadline ? 0ul : static_cast<DWORD>(deadline - now); };
     bool accepted = OverlappedIo(pipe, true, &length, sizeof(length), left())
         && OverlappedIo(pipe, true, message.data(), length, left())
-        && OverlappedIo(pipe, false, &ack, 1, left())
+        && OverlappedIo(pipe, false, &ack, 1, timeouts.ackMs)
         && ack == 1;
     CloseHandle(pipe);
     static const wchar_t* names[] = {L"copy", L"move", L"delete", L"delete (ask)"};
@@ -455,6 +474,10 @@ FileIdentity IdentityOf(const std::wstring& path)
 // operation from the same Explorer window (a Del inside a folder that stayed after "No") reported the same window and
 // was taken for Explorer recursing, which turned a recycle into a permanent delete (review 2026-10-27). The entries
 // also expire: an operation that waits longer than this for an answer only loses the take-over (Explorer deletes itself).
+// Each kept entry holds a handle on its thread, so Windows can't give that thread ID to a later thread while the entry
+// exists (a new operation on a new thread with a reused ID would otherwise match, review 2026-10-28), and an entry
+// whose thread has ended is dropped. A later operation that Explorer runs on the very same thread is not told apart;
+// ForgetOperation covers it when its first item is a top-level one.
 struct Operation
 {
     HWND window;
@@ -476,7 +499,19 @@ struct KeptFolder
     std::wstring path;
     FileIdentity identity;
     ULONGLONG kept;
+    std::shared_ptr<void> thread; // SYNCHRONIZE handle on operation.thread; keeps its ID from being reused
+
+    bool Alive(ULONGLONG now) const
+    {
+        return now - kept < KeptLifetimeMs && thread && WaitForSingleObject(thread.get(), 0) == WAIT_TIMEOUT;
+    }
 };
+
+std::shared_ptr<void> CurrentThreadHandle()
+{
+    HANDLE handle = OpenThread(SYNCHRONIZE, FALSE, GetCurrentThreadId());
+    return handle ? std::shared_ptr<void>(handle, CloseHandle) : nullptr;
+}
 struct FailedOperation
 {
     Operation operation;
@@ -499,7 +534,7 @@ std::wstring KeptFolderAbove(const Operation& operation, const std::wstring& pat
     ULONGLONG now = GetTickCount64();
     AcquireSRWLockShared(&g_deleteLock);
     for (const auto& kept : g_kept)
-        if (kept.operation == operation && now - kept.kept < KeptLifetimeMs && IsInside(path, kept.path))
+        if (kept.operation == operation && kept.Alive(now) && IsInside(path, kept.path))
             candidates.push_back(kept);
     ReleaseSRWLockShared(&g_deleteLock);
 
@@ -513,10 +548,13 @@ std::wstring KeptFolderAbove(const Operation& operation, const std::wstring& pat
 void Keep(const Operation& operation, const std::wstring& path)
 {
     FileIdentity identity = IdentityOf(path);
+    std::shared_ptr<void> thread = CurrentThreadHandle();
+    if (!thread)
+        return; // without the handle the entry could match a later thread; not keeping it only loses a take-over
     ULONGLONG now = GetTickCount64();
     AcquireSRWLockExclusive(&g_deleteLock);
-    std::erase_if(g_kept, [&](const KeptFolder& kept) { return now - kept.kept >= KeptLifetimeMs; });
-    g_kept.push_back({operation, path, identity, now});
+    std::erase_if(g_kept, [&](const KeptFolder& kept) { return !kept.Alive(now); });
+    g_kept.push_back({operation, path, identity, now, std::move(thread)});
     if (g_kept.size() > 512)
         g_kept.erase(g_kept.begin());
     ReleaseSRWLockExclusive(&g_deleteLock);
