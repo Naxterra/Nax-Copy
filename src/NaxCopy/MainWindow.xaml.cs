@@ -232,8 +232,11 @@ public sealed partial class MainWindow : Window
         if (!App.Settings.CloseWhenDone || !CleanlyDone())
             return;
         await Task.Delay(1500);
-        if (!_closed && version == _autoCloseVersion && CleanlyDone() && App.DialogGate.CurrentCount == 1)
+        if (!_closed && version == _autoCloseVersion && CleanlyDone() && App.DialogGate.CurrentCount == 1 && App.TryBeginExit(force: false))
+        {
+            _closeConfirmed = true; // decided under the exit lock; OnClosing must not ask again
             Close();
+        }
     }
 
     /// <summary>Called when the last accepted hand-off reached the queue: the auto-close check skipped while it was in flight.</summary>
@@ -245,10 +248,13 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if ((!App.Queue.HasActiveJobs && !App.HasPendingHandoffs) || _closeConfirmed)
+        // Nothing running and nothing accepted but not yet queued: close, and refuse hand-offs from now on.
+        if (_closeConfirmed || App.TryBeginExit(force: false))
             return;
 
         args.Cancel = true;
+        App.SetCloseQuestionOpen(true); // no new hand-offs while the user decides
+        var confirmed = false;
         await App.DialogGate.WaitAsync();
         try
         {
@@ -261,21 +267,30 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = L.Get("CloseRunningKeep"),
                 DefaultButton = ContentDialogButton.Close,
             };
-            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary)
-                return;
+            confirmed = await ShowDialogAsync(dialog) == ContentDialogResult.Primary;
         }
         finally
         {
             App.DialogGate.Release();
+            if (!confirmed)
+                App.SetCloseQuestionOpen(false);
         }
+        if (!confirmed)
+            return;
 
-        foreach (var job in App.Queue.Jobs.Where(static j => !j.IsFinished))
-            App.Queue.Cancel(job);
-        // Let running files stop cleanly (a cancelled CopyFile2 removes its partial target) before the process goes.
-        foreach (var job in App.Queue.Jobs)
+        App.TryBeginExit(force: true);
+        // Let running files stop cleanly before the process goes: a cancelled copy removes its temporary file, and an
+        // interrupted delete or move stops between items. A hand-off accepted before the question may still reach the
+        // queue meanwhile; it is cancelled too. Up to 30 s in all (it was 5 s per job before 0.1.14).
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
         {
-            if (job.Completion is { } completion)
-                await Task.WhenAny(completion, Task.Delay(5000));
+            foreach (var job in App.Queue.Jobs.Where(static j => !j.IsFinished))
+                App.Queue.Cancel(job);
+            var running = App.Queue.Jobs.Where(static j => !j.IsFinished).Select(static j => j.Completion).OfType<Task<CopyResult>>().ToList();
+            if ((running.Count == 0 && !App.HasPendingHandoffs) || DateTime.UtcNow >= deadline)
+                break;
+            await (running.Count == 0 ? Task.Delay(250) : Task.WhenAny(Task.WhenAll(running), Task.Delay(250)));
         }
         _closeConfirmed = true;
         Close();
@@ -314,10 +329,11 @@ public sealed partial class MainWindow : Window
             // Exactly the failed items; through the access check, so items that failed with "access denied" go to an
             // elevated Nax-Copy (UAC) instead of failing again.
             if (JobQueue.DeleteRetryRequest(job) is { } retry)
-                App.Enqueue(retry, isRetry: true);
+                App.Enqueue(retry, isRetry: true, confirmedInApp: true); // the user just asked for exactly these items
             return;
         }
-        _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions()));
+        // Existing targets the first attempt didn't create go through the conflict question, not "replace all".
+        _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions(), ConflictPrompt.AskAsync));
     }
 
     private void OpenTarget_Click(object sender, RoutedEventArgs e)

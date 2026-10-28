@@ -26,6 +26,8 @@ public static class FailureText
                 => L.Format("FailFolderLeft", left.ToString("N0", CultureInfo.CurrentCulture)),
             FailureKind.BinRecordLeft => L.Format("FailBinRecord", detail),
             FailureKind.DriveRoot => L.Get("FailDriveRoot"),
+            FailureKind.SameFile => L.Get("FailSameFile"),
+            FailureKind.FolderChanged => L.Get("FailFolderChanged"),
             FailureKind.NoSpace when failure.Detail?.Split('|') is [var needed, var free]
                 && long.TryParse(needed, CultureInfo.InvariantCulture, out var neededBytes) && long.TryParse(free, CultureInfo.InvariantCulture, out var freeBytes)
                 => L.Format("FailNoSpace", ByteFormat.Format(neededBytes), ByteFormat.Format(freeBytes)),

@@ -52,7 +52,7 @@ public partial class App : Application
             if (arguments.Contains(ElevatedJob.Switch))
             {
                 // Elevated instance: exactly the approved job, no pipe (nothing else may drive an elevated copier).
-                if (!IsElevated || ElevatedJob.Load(arguments) is not { } job)
+                if (!IsElevated || ElevatedJob.Load(arguments, JobDirectory) is not { } job)
                 {
                     WriteCrashLog(new InvalidOperationException($"Elevated start refused (elevated={IsElevated}, job valid=false)."));
                     Exit();
@@ -72,11 +72,14 @@ public partial class App : Application
             _server = HandoffServer.TryStart(OnHandoff);
             if (_server is null)
             {
-                // Another Nax-Copy runs in this session: give it the job (or ask it to show itself) and leave.
-                await HandoffProtocol.SendAsync(request ?? HandoffRequest.Activate, TimeSpan.FromSeconds(5));
+                // Another Nax-Copy runs in this session: give it the job (or ask it to show itself) and leave. If it
+                // doesn't take it, say so: the request would otherwise vanish without a trace.
+                if (!await HandoffProtocol.SendAsync(request ?? HandoffRequest.Activate, TimeSpan.FromSeconds(5)) && request is not null)
+                    MessageBox(0, LocalizationService.Get("HandoffFailed"), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
                 Exit();
                 return;
             }
+            _instance = this;
 
             Queue.QueuePerDisk = Settings.QueuePerDisk;
             Window = new MainWindow();
@@ -103,6 +106,50 @@ public partial class App : Application
 
     public static bool HasPendingHandoffs => Volatile.Read(ref _handoffsInFlight) > 0;
 
+    // Accepting a hand-off and deciding to exit happen under one lock. Once Nax-Copy has decided to close, it refuses
+    // every further hand-off (Explorer then does the work itself), so nothing can be acknowledged and then lost with
+    // the process (review 2026-10-27).
+    private static readonly Lock ExitGate = new();
+    private static bool _exiting;
+    private static bool _closeQuestionOpen;
+    private static App? _instance;
+
+    /// <summary>
+    /// While the "close anyway?" question is open, hand-offs are refused as if Nax-Copy were closing already: one
+    /// accepted during the question would be acknowledged to Explorer and then cancelled or lost when the user confirms.
+    /// </summary>
+    public static void SetCloseQuestionOpen(bool open)
+    {
+        lock (ExitGate)
+            _closeQuestionOpen = open;
+    }
+
+    /// <summary>
+    /// Called before the window closes or the process exits. False when a job or an accepted hand-off is still open
+    /// (unless <paramref name="force"/>, after the user confirmed closing anyway). From true on, hand-offs are refused
+    /// and the pipe is closed.
+    /// </summary>
+    public static bool TryBeginExit(bool force)
+    {
+        lock (ExitGate)
+        {
+            if (!force && (_handoffsInFlight > 0 || Queue.HasActiveJobs))
+                return false;
+            _exiting = true;
+        }
+        if (_instance?._server is { } server)
+        {
+            _instance._server = null;
+            _ = server.DisposeAsync().AsTask();
+        }
+        return true;
+    }
+
+    private static string JobDirectory => Path.Combine(SettingsStore.DataDirectory, "jobs");
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int MessageBox(nint owner, string text, string caption, uint type);
+
     private static void HandoffsDone(int count)
     {
         if (count > 0 && Interlocked.Add(ref _handoffsInFlight, -count) == 0)
@@ -117,6 +164,10 @@ public partial class App : Application
             if (request.Sources.Count == 0 || !request.Sources.All(IsDeletablePath)
                 || (request.Destination.Length > 0 && !IsDeletablePath(request.Destination)))
                 return false;
+            // Mode 2 comes from the copy hook, which only ever reports folders on local drives; anything else is not
+            // Explorer talking and is refused (review 2026-10-27). Mode 3 asks the user first, so files are fine there.
+            if (!request.Confirm && !request.Sources.All(IsLocalFolder))
+                return false;
             return Accept(request.Confirm ? () => _ = ConfirmDeleteAsync(request) : (DispatcherQueueHandler)(() => CollectDelete(request)));
         }
         if (request.Sources.Count == 0)
@@ -129,14 +180,34 @@ public partial class App : Application
         return Accept(() => Enqueue(request, handoffs: 1));
     }
 
-    /// <summary>Counts the hand-off as in flight and passes it to the UI thread; refuses it if that thread is gone (shutting down).</summary>
+    /// <summary>
+    /// Counts the hand-off as in flight and passes it to the UI thread. Refused while Nax-Copy is closing, or when the
+    /// UI thread is gone; Explorer then does the work itself.
+    /// </summary>
     private static bool Accept(DispatcherQueueHandler work)
     {
-        Interlocked.Increment(ref _handoffsInFlight);
-        if (Dispatcher.TryEnqueue(work))
-            return true;
-        Interlocked.Decrement(ref _handoffsInFlight);
-        return false;
+        lock (ExitGate)
+        {
+            if (_exiting || _closeQuestionOpen)
+                return false;
+            Interlocked.Increment(ref _handoffsInFlight);
+            if (Dispatcher.TryEnqueue(work))
+                return true;
+            Interlocked.Decrement(ref _handoffsInFlight);
+            return false;
+        }
+    }
+
+    private static bool IsLocalFolder(string path)
+    {
+        try
+        {
+            return Directory.Exists(path) && new DriveInfo(path).DriveType is DriveType.Fixed or DriveType.Removable;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException)
+        {
+            return false;
+        }
     }
 
     /// <summary>"Delete with Nax-Copy" from the context menu: nobody has asked yet, so Nax-Copy does, like Explorer's Shift+Del.</summary>
@@ -161,7 +232,7 @@ public partial class App : Application
             WriteCrashLog(ex);
         }
         if (confirmed)
-            Enqueue(request with { Confirm = false }, handoffs: 1);
+            Enqueue(new CopyRequest(request.Sources, request.Destination, request.Mode), isRetry: false, handoffs: 1, confirmedInApp: true);
         else
             HandoffsDone(1);
     }
@@ -218,7 +289,12 @@ public partial class App : Application
         Enqueue(new CopyRequest(request.Sources, request.Destination, request.Mode), isRetry: false, handoffs);
 
     /// <param name="handoffs">Accepted hand-offs this job carries; they stop counting as in flight once it is queued.</param>
-    internal static void Enqueue(CopyRequest copyRequest, bool isRetry, int handoffs = 0)
+    /// <param name="confirmedInApp">
+    /// The user confirmed this delete inside Nax-Copy ("Delete with Nax-Copy", or "Retry failed"). A delete that
+    /// nobody confirmed here and that needs administrator rights is listed in a Nax-Copy question before the UAC
+    /// prompt, which itself only says "Nax-Copy" (review 2026-10-27).
+    /// </param>
+    internal static void Enqueue(CopyRequest copyRequest, bool isRetry, int handoffs = 0, bool confirmedInApp = false)
     {
         var options = Settings.CreateOptions();
         var declined = LocalizationService.Get("ElevationDeclined"); // resources are read on the UI thread
@@ -230,6 +306,8 @@ public partial class App : Application
             {
                 if (!IsElevated && FolderAccess.NeedsElevation(copyRequest))
                 {
+                    if (copyRequest.Mode == CopyMode.Delete && !confirmedInApp && !AskBeforeElevatedDelete(copyRequest))
+                        return;
                     if (StartElevated(copyRequest, declined, failed) is { } failure)
                     {
                         Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
@@ -251,24 +329,72 @@ public partial class App : Application
         });
     }
 
+    /// <summary>Worker thread: shows the delete question on the UI thread and waits for the answer.</summary>
+    private static bool AskBeforeElevatedDelete(CopyRequest request)
+    {
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!Dispatcher.TryEnqueue(async () =>
+            {
+                try
+                {
+                    Window?.ShowAndActivate();
+                    await DialogGate.WaitAsync();
+                    try
+                    {
+                        answer.TrySetResult(Window is not null && await DeletePrompt.AskAsync(Window, request.Sources, needsAdministrator: true));
+                    }
+                    finally
+                    {
+                        DialogGate.Release();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    WriteCrashLog(ex);
+                    answer.TrySetResult(false);
+                }
+            }))
+            return false;
+        return answer.Task.GetAwaiter().GetResult();
+    }
+
     /// <summary>Starts an elevated Nax-Copy for this one job (UAC prompt). Null when it started, else why not.</summary>
     private static (string Message, int Code)? StartElevated(CopyRequest request, string declined, string failed)
     {
+        string? jobFile = null;
         try
         {
             var startInfo = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
-            foreach (var argument in ElevatedJob.Prepare(request, Path.Combine(SettingsStore.DataDirectory, "jobs")))
+            var arguments = ElevatedJob.Prepare(request, JobDirectory);
+            jobFile = arguments[arguments.ToList().IndexOf("--job") + 1];
+            foreach (var argument in arguments)
                 startInfo.ArgumentList.Add(argument);
             System.Diagnostics.Process.Start(startInfo);
             return null;
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) // ERROR_CANCELLED: UAC declined
         {
+            DeleteJobFile(jobFile);
             return (declined, 1223);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
         {
+            DeleteJobFile(jobFile);
             return (string.Format(System.Globalization.CultureInfo.CurrentCulture, failed, ex.Message), ex.HResult);
+        }
+    }
+
+    /// <summary>The job file of an elevated start that didn't happen: it holds paths and would otherwise stay.</summary>
+    private static void DeleteJobFile(string? file)
+    {
+        try
+        {
+            if (file is not null)
+                File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Harmless: a job file only ever runs with its own hash.
         }
     }
 
@@ -286,7 +412,7 @@ public partial class App : Application
     private static async void ExitIfNothingArrives()
     {
         await Task.Delay(TimeSpan.FromSeconds(30));
-        if (Queue.Jobs.Count == 0 && !HasPendingHandoffs && Window is { IsShown: false })
+        if (Queue.Jobs.Count == 0 && Window is { IsShown: false } && TryBeginExit(force: false))
             Current.Exit();
     }
 
