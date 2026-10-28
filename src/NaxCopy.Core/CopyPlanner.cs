@@ -28,27 +28,10 @@ public sealed class CopyPlan
     public Dictionary<string, FileIdentity> SourceFolders { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Every source item the first plan of this move knew: its files, its folders and what it refused (links). A source
-    /// folder that stays because of one of these (skipped, failed, refused) is explained; anything else in it was added
-    /// by someone else. A retry carries the first plan's set, since its own plan holds only the failed files.
+    /// Source items an earlier run of this move left in place on purpose or by failure (skipped, failed, refused), and
+    /// that this retry doesn't touch. A source folder kept by one of them is already accounted for.
     /// </summary>
-    public HashSet<string> KnownSources
-    {
-        get
-        {
-            if (_knownSources is null)
-            {
-                _knownSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                _knownSources.UnionWith(Files.Select(static f => f.Source));
-                _knownSources.UnionWith(Directories.Select(static d => d.Source));
-                _knownSources.UnionWith(Problems.Select(static p => p.Source));
-            }
-            return _knownSources;
-        }
-        private set => _knownSources = value;
-    }
-
-    private HashSet<string>? _knownSources;
+    public HashSet<string> LeftByEarlierRun { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Minor things that don't change what was copied (a folder's attributes that couldn't be set).</summary>
     public List<string> Notes { get; } = [];
@@ -80,7 +63,6 @@ public sealed class CopyPlan
         retry.SourceDirectoriesToRemove.AddRange(original.SourceDirectoriesToRemove);
         foreach (var (folder, identity) in original.SourceFolders)
             retry.SourceFolders[folder] = identity;
-        retry.KnownSources = original.KnownSources;
         var ordered = retry.SourceDirectoriesToRemove.Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(static d => d.Count(static c => c == '\\')).ToList();
         retry.SourceDirectoriesToRemove.Clear();

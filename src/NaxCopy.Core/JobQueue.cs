@@ -111,7 +111,12 @@ public sealed class JobQueue
         if (finished.Job.Plan is not { } plan || finished.Result is not { Failures.Count: > 0 } result)
             return null;
         options.ReplaceableTargets = finished.Job.CreatedTargets;
-        return Add(finished.Request, new CopyJob(CopyPlan.ForRetry(plan, result.Failures), options) { ConflictResolver = conflictResolver }, isRetry: true);
+        var retryPlan = CopyPlan.ForRetry(plan, result.Failures);
+        // What the earlier runs left and this retry doesn't touch again keeps its source folder for a known reason.
+        retryPlan.LeftByEarlierRun.UnionWith(finished.Job.LeftSources);
+        retryPlan.LeftByEarlierRun.UnionWith(plan.LeftByEarlierRun);
+        retryPlan.LeftByEarlierRun.ExceptWith(retryPlan.Files.Select(static f => f.Source));
+        return Add(finished.Request, new CopyJob(retryPlan, options) { ConflictResolver = conflictResolver }, isRetry: true);
     }
 
     /// <summary>

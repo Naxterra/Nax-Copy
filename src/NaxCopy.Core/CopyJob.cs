@@ -277,6 +277,15 @@ public sealed unsafe partial class CopyJob
     /// <summary>Each worker's handle on the source folder it is deleting originals in (moves only).</summary>
     private readonly ThreadLocal<ParentCache> _sourceParents;
 
+    /// <summary>Sources this run left in place: skipped, failed, or refused while planning.</summary>
+    private readonly ConcurrentDictionary<string, byte> _left = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>All folders of a move, for the link check that walks up from a folder without identity.</summary>
+    private readonly HashSet<string> _moveFolders = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What this run left in place, for a retry to account for.</summary>
+    public IReadOnlySet<string> LeftSources => _left.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// The identity of every folder that holds an original of this move, taken right after planning. A retry starts
     /// with the identities of the first run and only adds folders it hasn't seen.
@@ -295,6 +304,11 @@ public sealed unsafe partial class CopyJob
         }
         foreach (var (folder, identity) in plan.SourceFolders)
             _plannedFolders[folder] = identity;
+        // Every folder of the move, files or not: the link check before a delete by path walks up through all of them
+        // to the selected folder, so a grandparent replaced by a link is caught too (review 2026-10-28).
+        _moveFolders.UnionWith(plan.Directories.Select(static d => d.Source));
+        _moveFolders.UnionWith(plan.SourceFolders.Keys);
+        _moveFolders.UnionWith(_unidentifiedFolders);
     }
 
     private CopyResult Result() => new(
@@ -888,6 +902,7 @@ public sealed unsafe partial class CopyJob
         SettleVerify(file, state);
         if (outcome == ItemOutcome.Skipped)
         {
+            _left.TryAdd(file.Source, 0);
             Interlocked.Increment(ref Progress.FilesSkipped);
         }
         else
@@ -904,6 +919,7 @@ public sealed unsafe partial class CopyJob
         Interlocked.Add(ref Progress.BytesDone, (file.Rename ? 0 : file.Size) - (state?.Reported ?? 0));
         SettleVerify(file, state);
         Interlocked.Increment(ref Progress.FilesDone);
+        _left.TryAdd(file.Source, 0);
         _failures.Enqueue(new ItemFailure(file.Source, target, message, code, verification, kind, detail ?? (kind == FailureKind.Error ? message : null)));
         Interlocked.Increment(ref Progress.FilesFailed);
     }
@@ -920,6 +936,8 @@ public sealed unsafe partial class CopyJob
 
     private void AddFailure(ItemFailure failure)
     {
+        if (failure.Source.Length > 0)
+            _left.TryAdd(failure.Source, 0);
         _failures.Enqueue(failure);
         Interlocked.Increment(ref Progress.FilesFailed);
     }
@@ -967,19 +985,22 @@ public sealed unsafe partial class CopyJob
     /// <summary>
     /// The emptied source folders of a move. A folder that can't be removed, or that still has content the move never
     /// planned (a file added during the move, for example), is a failure: the move isn't complete, and as a note the
-    /// card still said "done" (review 2026-10-28). Content the move planned but left (a file the user skipped, a failed
-    /// one, a refused link) is already accounted for and doesn't count again.
+    /// card still said "done" (review 2026-10-28). Content this move or an earlier run of it really left (a file the
+    /// user skipped, a failed one, a refused link) is already accounted for and doesn't count again. A planned file that
+    /// was moved and then created anew by another program is not excused.
     /// </summary>
     private void RemoveEmptySourceDirectories(CopyPlan plan)
     {
+        var plannedFolders = new HashSet<string>(plan.SourceDirectoriesToRemove, StringComparer.OrdinalIgnoreCase);
         foreach (var directory in plan.SourceDirectoriesToRemove)
         {
             try
             {
                 if (Directory.EnumerateFileSystemEntries(directory).ToList() is { Count: > 0 } left)
                 {
-                    // Explained: what the move planned and didn't move (skipped by the user, failed, a refused link).
-                    if (!left.All(plan.KnownSources.Contains))
+                    // Explained: what this run or an earlier one really left (skipped, failed, refused), and planned
+                    // subfolders, which were checked on their own just before (deepest first).
+                    if (!left.All(entry => _left.ContainsKey(entry) || plan.LeftByEarlierRun.Contains(entry) || plannedFolders.Contains(entry)))
                         AddFailure(new ItemFailure(directory, "", $"The source folder {directory} was not removed because it still has content that wasn't part of the move.", 0,
                             Kind: FailureKind.SourceFolderLeft));
                     continue; // something was skipped, failed or added; leave it where it is

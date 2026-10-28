@@ -414,7 +414,7 @@ public sealed unsafe partial class CopyJob
                 return _checkedResult;
             _checkedPath = folder;
             _checkedResult = null;
-            for (var current = folder; current is not null && (job._unidentifiedFolders.Contains(current) || job._plannedFolders.ContainsKey(current));
+            for (var current = folder; current is not null && (job._unidentifiedFolders.Contains(current) || job._plannedFolders.ContainsKey(current) || job._moveFolders.Contains(current));
                  current = Path.GetDirectoryName(current))
             {
                 FileAttributes attributes;

@@ -885,6 +885,28 @@ try
               && addedResult.Failures.Count == 1 && addedResult.Failures[0].Kind == FailureKind.SourceFolderLeft && File.Exists(Path.Combine(addedLater, "added-meanwhile.txt")),
             $"move: a source folder kept by a skipped file is no error, one kept by a file added meanwhile is ({result.Failures.Count} and {addedResult.Failures.Count} failures)");
 
+        // Review 2026-10-28: a planned file that was moved and then created anew by another program was excused
+        // because its name was in the plan. Files are processed in reverse name order, so z-log.txt is moved first, and the
+        // conflict question for a-data.txt then creates z-log.txt anew.
+        var recreated = Path.Combine(otherRoot, "recreated-src");
+        Directory.CreateDirectory(recreated);
+        File.WriteAllText(Path.Combine(recreated, "z-log.txt"), "first version");
+        File.WriteAllText(Path.Combine(recreated, "a-data.txt"), "data");
+        Directory.CreateDirectory(Path.Combine(root, "recreated-dst", "recreated-src"));
+        File.WriteAllText(Path.Combine(root, "recreated-dst", "recreated-src", "a-data.txt"), "old");
+        var recreateJob = new CopyJob(new CopyRequest([recreated], Path.Combine(root, "recreated-dst"), CopyMode.Move),
+            new CopyOptions { Tuning = new CopyTuning(1, 1, CopyTuning.DefaultLargeFileThreshold, false) })
+        {
+            ConflictResolver = (_, _) =>
+            {
+                File.WriteAllText(Path.Combine(recreated, "z-log.txt"), "written after the move took the first version");
+                return Task.FromResult(new ConflictResolution(ConflictAction.Overwrite, false));
+            },
+        };
+        var recreateResult = await recreateJob.RunAsync();
+        Check(File.Exists(Path.Combine(recreated, "z-log.txt")) && recreateResult.Failures.Count == 1 && recreateResult.Failures[0].Kind == FailureKind.SourceFolderLeft,
+            $"move: a planned file created anew after it was moved keeps its folder as an error, not as done ({recreateResult.Failures.Count} failures, {recreateResult.FilesCopied} moved, {recreateResult.State}, z-log now: {(File.Exists(Path.Combine(recreated, "z-log.txt")) ? File.ReadAllText(Path.Combine(recreated, "z-log.txt")) : "gone")}, target z-log: {(File.Exists(Path.Combine(root, "recreated-dst", "recreated-src", "z-log.txt")) ? File.ReadAllText(Path.Combine(root, "recreated-dst", "recreated-src", "z-log.txt")) : "none")})");
+
         // Review 2026-10-28: originals were deleted by path, so a folder swapped for a junction after planning
         // redirected the delete. The swap is simulated by a planned identity that belongs to another folder.
         var swapSource = Path.Combine(otherRoot, "swap-src");
