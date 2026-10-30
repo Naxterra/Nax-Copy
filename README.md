@@ -51,6 +51,15 @@ Measured end to end through Explorer with an installed build, the first Ctrl+V w
 - The settings dialog can export its settings to a JSON file and import them again (`SettingsTransfer`). The file names its format ("Nax-Copy settings") and version. An import fills the dialog without saving, a value the file leaves out keeps what the dialog shows, and a file of another format, a newer version or with an unknown value is refused as a whole.
 - Each finished job is appended to `%LOCALAPPDATA%\NaxCopy\history.jsonl`, which keeps the newest 1,000 jobs. "Verlauf" in the window lists them with their counts, times and first errors.
 
+## Scheduled syncs
+
+A schedule copies one or more folders into a destination folder at a set time on chosen days, for example to keep a copy of some folders on a cloud drive. The schedules are kept in `%LOCALAPPDATA%\NaxCopy\schedules.json` and edited under "Zeitpläne" in the window (`SchedulesDialog`). Each folder lands in the destination under its own name.
+
+- A run copies only new and changed files ("replace only changed files"), and it never deletes anything at the destination. A file deleted by mistake in a source therefore survives in the copy, while a file changed in a source replaces its copy at the next run, as any change does. A schedule whose destination lies inside one of its folders, or the other way round, is refused.
+- Saving a schedule creates a task named "Nax-Copy Sync <id>" in the Windows Task Scheduler for the current user (`schtasks /Create /XML`), without administrator rights and only while the user is signed in. The task starts `Nax-Copy.exe --run-schedule <id>`, also when Nax-Copy is closed, and a run missed while the PC was off follows as soon as possible (`StartWhenAvailable`).
+- A run opens no window and no hand-off pipe and ends by itself when the sync finished without errors. Only when something failed does the window open with the job card. Every run appears in the history.
+- An uninstall runs `Nax-Copy.exe --remove-schedules` as the uninstalling user before the program files go, which deletes that user's "Nax-Copy Sync" tasks. Upgrades keep them.
+
 ## Explorer takeover
 
 1. `NaxCopyShell.dll` is an `IContextMenu` registered under `Drive`, `Directory` and `Folder` `\shellex\DragDropHandlers`, which is the mechanism that Ultracopier's catchcopy and TeraCopy use. Explorer builds a drop menu for every paste and every drop and runs its default item. The handler adds "Mit Nax-Copy hierher kopieren" and "Mit Nax-Copy hierher verschieben" and makes the matching one the default, but only for real files on local drives and not for moves within one volume (Explorer renames those instantly and keeps Ctrl+Z). Zip contents, phones, network paths and Alt+drag (create shortcut) stay with Explorer. Targets that need administrator rights are taken over too (see "Elevation" below).

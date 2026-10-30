@@ -52,6 +52,19 @@ public partial class App : Application
             if (InstalledHere())
                 AppDomain.CurrentDomain.ProcessExit += static (_, _) => RemoveUserDataIfUninstalled();
 
+            if (arguments.Contains(ScheduledSync.RemoveAllSwitch))
+            {
+                // Run by the uninstall for the uninstalling user: remove this user's scheduled sync tasks, nothing else.
+                ScheduledSync.UnregisterAll();
+                Exit();
+                return;
+            }
+            if (arguments.IndexOf(ScheduledSync.RunSwitch) is var runIndex and >= 0)
+            {
+                await RunScheduleAsync(runIndex + 1 < arguments.Count ? arguments[runIndex + 1] : "");
+                return;
+            }
+
             if (arguments.Contains(ElevatedJob.Switch))
             {
                 // Elevated instance: exactly the approved job, no pipe (nothing else may drive an elevated copier).
@@ -484,6 +497,52 @@ public partial class App : Application
             // Fall back to the Windows UI language.
         }
         return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("de", StringComparison.OrdinalIgnoreCase) ? "de-DE" : "en-US";
+    }
+
+    /// <summary>
+    /// A run started by the Windows Task Scheduler. It works quietly: no window and no hand-off pipe (Explorer starts
+    /// an ordinary Nax-Copy for its own work), and it ends by itself when the sync finished without errors. Only when
+    /// something failed does the window open, so that the user sees what and why.
+    /// </summary>
+    private async Task RunScheduleAsync(string id)
+    {
+        if (ScheduleStore.TryLoad() is not { } schedules)
+        {
+            // The schedules exist but can't be read: say so, or the sync would silently stop happening (review 2026-10-30).
+            MessageBox(0, LocalizationService.Format("SchedulesUnreadable", ScheduleStore.FilePath), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+            Exit();
+            return;
+        }
+        var schedule = schedules.FirstOrDefault(s => s.Id == id);
+        if (schedule is null || !schedule.Enabled || ScheduledSync.Problem(schedule) is not null)
+        {
+            WriteCrashLog(new InvalidOperationException($"Scheduled sync {id} not run: {(schedule is null ? "unknown" : schedule.Enabled ? "incomplete" : "switched off")}."));
+            Exit();
+            return;
+        }
+        Queue.QueuePerDisk = Settings.QueuePerDisk;
+        Window = new MainWindow(); // stays hidden unless the sync fails
+        var options = ScheduledSync.CreateOptions(Settings);
+        var job = await Task.Run(() => Queue.Enqueue(ScheduledSync.Request(schedule), options));
+        var result = await job.Completion!;
+        for (var i = 0; i < 100 && !Window.HasRecorded(job.Id); i++)
+            await Task.Delay(50); // the window writes the history entry when it sees the job finish
+        await Window.HistoryWritten();
+        if (result.State == JobState.Completed && result.Failures.Count == 0)
+        {
+            Exit();
+            return;
+        }
+        Window.ShowAndActivate(); // the card shows what failed; closing the window ends the run
+    }
+
+    /// <summary>
+    /// Starts a schedule's sync now in this instance, with a visible card ("Run now" in the schedules dialog).
+    /// </summary>
+    internal static void RunScheduleNow(SyncSchedule schedule)
+    {
+        var options = ScheduledSync.CreateOptions(Settings);
+        _ = Task.Run(() => Queue.Enqueue(ScheduledSync.Request(schedule), options));
     }
 
     /// <summary>This exe is the one the installer registered (not a development build somewhere else).</summary>

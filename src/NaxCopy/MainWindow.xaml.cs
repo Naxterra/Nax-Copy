@@ -171,13 +171,33 @@ public sealed partial class MainWindow : Window
             if (_recorded.Add(job.Id))
             {
                 var entry = JobHistory.FromJob(job, FailureText.Of);
-                _ = Task.Run(() => JobHistory.Append(entry));
+                _historyWrites.Add(Task.Run(() => JobHistory.Append(entry)));
             }
             _ = AutoCloseWhenDoneAsync();
         }
     }
 
     private readonly HashSet<int> _recorded = [];
+    private readonly List<Task> _historyWrites = [];
+
+    /// <summary>UI thread: whether the history entry of this finished job was started.</summary>
+    public bool HasRecorded(int jobId) => _recorded.Contains(jobId);
+
+    /// <summary>UI thread: completes when every history entry started so far is written (a scheduled run exits after it).</summary>
+    public Task HistoryWritten() => Task.WhenAll([.. _historyWrites]);
+
+    private async void Schedules_Click(object sender, RoutedEventArgs e)
+    {
+        await App.DialogGate.WaitAsync();
+        try
+        {
+            await SchedulesDialog.ShowAsync(this);
+        }
+        finally
+        {
+            App.DialogGate.Release();
+        }
+    }
 
     private async void History_Click(object sender, RoutedEventArgs e)
     {
@@ -254,6 +274,10 @@ public sealed partial class MainWindow : Window
 
         args.Cancel = true;
         App.SetCloseQuestionOpen(true); // no new hand-offs while the user decides
+        // A hidden window (a scheduled sync, or one started in the background) gets a close request from the installer:
+        // show it first, or the question would wait for a window that never loads (review 2026-10-30).
+        if (!IsShown)
+            ShowAndActivate();
         var confirmed = false;
         await App.DialogGate.WaitAsync();
         try

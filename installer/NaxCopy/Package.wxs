@@ -151,7 +151,17 @@
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
 
     <!--
-      Only on a real uninstall; empty otherwise, and RemoveFolderEx then removes nothing. Scheduled explicitly before
+      A real uninstall removes the uninstalling user's scheduled sync tasks from the Windows Task Scheduler, before the
+      program files go. It runs as that user (the tasks are per user) and is ignored if it fails, because a task whose
+      program is gone only fails to start. Upgrades keep the tasks, since the program stays in the same place.
+    -->
+    <CustomAction Id="RemoveSyncSchedules" FileRef="NaxCopyAppExe" ExeCommand="--remove-schedules" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveSyncSchedules" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <!--
+      Only on a real uninstall. The property is empty otherwise, and RemoveFolderEx then removes nothing. Scheduled explicitly before
       RemoveFolderEx's own action, which reads the property; both run before CostInitialize, and nothing else orders them.
     -->
     <SetProperty Id="NAXCOPYUSERDATA" Value="[LocalAppDataFolder]NaxCopy\" Before="Wix4RemoveFoldersEx_X64" Sequence="execute"

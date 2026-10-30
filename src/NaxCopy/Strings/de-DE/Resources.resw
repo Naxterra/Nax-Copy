@@ -99,6 +99,44 @@
   <data name="Resume" xml:space="preserve"><value>Fortsetzen</value></data>
   <data name="RetryButton.Content" xml:space="preserve"><value>Fehlgeschlagene wiederholen</value></data>
   <data name="RetryPrefix" xml:space="preserve"><value>Wiederholung: </value></data>
+  <data name="ScheduleAddSource" xml:space="preserve"><value>Ordner hinzufügen…</value></data>
+  <data name="ScheduleBack" xml:space="preserve"><value>Zurück</value></data>
+  <data name="ScheduleChooseDestination" xml:space="preserve"><value>Auswählen…</value></data>
+  <data name="ScheduleDaily" xml:space="preserve"><value>Täglich um {0}</value></data>
+  <data name="ScheduleDays" xml:space="preserve"><value>Tage</value></data>
+  <data name="ScheduleDelete" xml:space="preserve"><value>Löschen</value></data>
+  <data name="ScheduleDeleteFailed" xml:space="preserve"><value>Windows hat die Aufgabe nicht entfernt, deshalb wurde der Zeitplan behalten: {0}</value></data>
+  <data name="ScheduleDestination" xml:space="preserve"><value>Zielordner</value></data>
+  <data name="ScheduleEdit" xml:space="preserve"><value>Bearbeiten</value></data>
+  <data name="ScheduleEnabled" xml:space="preserve"><value>Aktiv</value></data>
+  <data name="ScheduleHint" xml:space="preserve"><value>Jeder Lauf kopiert neue und geänderte Dateien ins Ziel, und jeder Ordner landet dort unter seinem eigenen Namen. Am Ziel wird nichts gelöscht, eine versehentlich in der Quelle gelöschte Datei bleibt also in der Kopie erhalten. Windows startet den Lauf auch, wenn Nax-Copy geschlossen ist, und ein Lauf, der bei ausgeschaltetem PC ausfiel, folgt bei der nächsten Anmeldung. Das Fenster öffnet sich nur, wenn etwas fehlschlägt.</value></data>
+  <data name="ScheduleName" xml:space="preserve"><value>Name</value></data>
+  <data name="ScheduleNew" xml:space="preserve"><value>Neuer Zeitplan</value></data>
+  <data name="ScheduleNoDestination" xml:space="preserve"><value>Noch kein Ziel gewählt.</value></data>
+  <data name="ScheduleNoSources" xml:space="preserve"><value>Noch kein Ordner gewählt.</value></data>
+  <data name="ScheduleOff" xml:space="preserve"><value>ausgeschaltet</value></data>
+  <data name="ScheduleOnDays" xml:space="preserve"><value>{0} um {1}</value></data>
+  <data name="ScheduleProblemDestinationInsideSource" xml:space="preserve"><value>Das Ziel darf nicht in einem der zu kopierenden Ordner liegen, weil sonst jeder Lauf die Kopie erneut kopieren würde.</value></data>
+  <data name="ScheduleProblemNoDays" xml:space="preserve"><value>Bitte wählen Sie mindestens einen Tag.</value></data>
+  <data name="ScheduleProblemNoDestination" xml:space="preserve"><value>Bitte wählen Sie einen Zielordner.</value></data>
+  <data name="ScheduleProblemNoName" xml:space="preserve"><value>Bitte geben Sie dem Zeitplan einen Namen.</value></data>
+  <data name="ScheduleProblemNoSources" xml:space="preserve"><value>Bitte fügen Sie mindestens einen zu kopierenden Ordner hinzu.</value></data>
+  <data name="ScheduleProblemSameFolderName" xml:space="preserve"><value>Zwei zu kopierende Ordner haben denselben Namen und würden sich im Ziel gegenseitig überschreiben. Bitte verwenden Sie für einen davon einen eigenen Zeitplan oder ein eigenes Ziel.</value></data>
+  <data name="ScheduleProblemSourceInsideDestination" xml:space="preserve"><value>Ein zu kopierender Ordner darf nicht im Ziel liegen, weil er sonst auf sich selbst kopiert würde.</value></data>
+  <data name="ScheduleProblemSourceNotFullPath" xml:space="preserve"><value>Jeder zu kopierende Ordner braucht einen vollständigen Pfad.</value></data>
+  <data name="ScheduleRegisterFailed" xml:space="preserve"><value>Der Zeitplan wurde gespeichert, aber Windows hat die Aufgabe nicht angenommen: {0}</value></data>
+  <data name="ScheduleRemoveSource" xml:space="preserve"><value>Entfernen</value></data>
+  <data name="ScheduleRunNow" xml:space="preserve"><value>Jetzt ausführen</value></data>
+  <data name="ScheduleSave" xml:space="preserve"><value>Speichern</value></data>
+  <data name="ScheduleSaveFailed" xml:space="preserve"><value>Die Zeitpläne konnten nicht gespeichert werden: {0}</value></data>
+  <data name="ScheduleSources" xml:space="preserve"><value>Zu kopierende Ordner</value></data>
+  <data name="ScheduleSummary" xml:space="preserve"><value>{0} Ordner nach {1}</value></data>
+  <data name="ScheduleSummaryOne" xml:space="preserve"><value>{0} Ordner nach {1}</value></data>
+  <data name="ScheduleTime" xml:space="preserve"><value>Uhrzeit</value></data>
+  <data name="SchedulesButton.Content" xml:space="preserve"><value>Zeitpläne</value></data>
+  <data name="SchedulesEmpty" xml:space="preserve"><value>Es gibt noch keine Zeitpläne. Ein Zeitplan kopiert zu einer festen Zeit neue und geänderte Dateien aus Ordnern in einen Zielordner, zum Beispiel in ein Cloud-Laufwerk.</value></data>
+  <data name="SchedulesTitle" xml:space="preserve"><value>Geplante Synchronisierungen</value></data>
+  <data name="SchedulesUnreadable" xml:space="preserve"><value>Die Zeitpläne in {0} konnten nicht gelesen werden. Sie wurden nicht verändert, und gespeichert werden kann erst wieder, wenn die Datei lesbar ist.</value></data>
   <data name="SettingsButton.Content" xml:space="preserve"><value>Einstellungen</value></data>
   <data name="SettingsClose.Header" xml:space="preserve"><value>Fenster schließen, wenn alle Aufträge fehlerfrei fertig sind</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>Wenn eine Datei bereits existiert</value></data>

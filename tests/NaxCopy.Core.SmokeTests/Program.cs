@@ -734,6 +734,57 @@ try
     try { SettingsTransfer.Import(hugeFile, dialogShows); } catch (SettingsImportException ex) { hugeError = ex.Error; }
     Check(hugeError == SettingsImportError.TooLarge, "settings: a file far larger than an export is refused unread");
 
+    // Scheduled syncs
+    var syncRoot = Path.Combine(root, "sync");
+    var syncSource = Path.Combine(syncRoot, "Documents");
+    var syncTarget = Path.Combine(syncRoot, "Cloud");
+    Directory.CreateDirectory(Path.Combine(syncSource, "sub"));
+    Directory.CreateDirectory(syncTarget);
+    File.WriteAllText(Path.Combine(syncSource, "a.txt"), "a");
+    File.WriteAllText(Path.Combine(syncSource, "sub", "b.txt"), "b");
+    var syncSchedule = new SyncSchedule { Name = "Documents to the cloud", Sources = [syncSource], Destination = syncTarget, Time = new TimeOnly(21, 30), Days = [DayOfWeek.Monday, DayOfWeek.Friday] };
+    Check(ScheduledSync.Problem(syncSchedule) is null
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [syncSource], Destination = Path.Combine(syncSource, "backup") }) == ScheduleProblem.DestinationInsideSource
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(syncTarget, "inner")], Destination = syncTarget }) == ScheduleProblem.SourceInsideDestination
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [syncSource], Destination = syncTarget, Days = [] }) == ScheduleProblem.NoDays
+          && ScheduledSync.Problem(new SyncSchedule { Name = " ", Sources = [syncSource], Destination = syncTarget }) == ScheduleProblem.NoName,
+        "schedule: a complete one passes, one that would copy into itself or has no day or name is refused");
+    var taskXml = System.Xml.Linq.XDocument.Parse(ScheduledSync.TaskXml(syncSchedule, @"C:\Program Files\Nax-Copy\Nax-Copy.exe", new DateTime(2026, 10, 30)));
+    System.Xml.Linq.XNamespace taskNs = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+    var taskDays = taskXml.Descendants(taskNs + "DaysOfWeek").Single().Elements().Select(static e => e.Name.LocalName).ToList();
+    Check(taskDays.SequenceEqual(["Monday", "Friday"]) && taskXml.Descendants(taskNs + "StartBoundary").Single().Value == "2026-10-30T21:30:00"
+          && taskXml.Descendants(taskNs + "StartWhenAvailable").Single().Value == "true" && taskXml.Descendants(taskNs + "LogonType").Single().Value == "InteractiveToken"
+          && taskXml.Descendants(taskNs + "RunLevel").Single().Value == "LeastPrivilege"
+          && taskXml.Descendants(taskNs + "Arguments").Single().Value == $"--run-schedule {syncSchedule.Id}",
+        "schedule: the Windows task runs at the chosen time and days, as the user without administrator rights, and catches up a missed run");
+    var schedulesPath = ScheduleStore.FilePath;
+    ScheduleStore.FilePath = Path.Combine(syncRoot, "schedules.json");
+    ScheduleStore.Save([syncSchedule]);
+    var storedSchedules = ScheduleStore.Load();
+    ScheduleStore.FilePath = schedulesPath;
+    Check(storedSchedules is [{ } stored] && stored.Id == syncSchedule.Id && stored.Time == syncSchedule.Time && stored.Days.SequenceEqual(syncSchedule.Days) && stored.Sources.SequenceEqual(syncSchedule.Sources),
+        "schedule: saved schedules load back unchanged");
+    // Review 2026-10-30: an unreadable file looked like "no schedules", and the next save replaced them all
+    ScheduleStore.FilePath = Path.Combine(syncRoot, "broken-schedules.json");
+    File.WriteAllText(ScheduleStore.FilePath, "{ not json");
+    var unreadableSchedules = ScheduleStore.TryLoad();
+    ScheduleStore.FilePath = Path.Combine(syncRoot, "missing-schedules.json");
+    var missingSchedules = ScheduleStore.TryLoad();
+    ScheduleStore.FilePath = schedulesPath;
+    Check(unreadableSchedules is null && missingSchedules is { Count: 0 }, "schedule: an unreadable schedules file is reported as unreadable, a missing one as empty");
+    // Review 2026-10-30: two sources with the same folder name landed in the same place and overwrote each other
+    Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "docs")], Destination = syncTarget }) == ScheduleProblem.SameFolderName
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "Photos")], Destination = syncTarget }) is null,
+        "schedule: two folders with the same name are refused, because they would overwrite each other in the destination");
+    result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
+    var firstSync = result.FilesCopied;
+    File.Delete(Path.Combine(syncSource, "a.txt")); // deleted in the source after the first run
+    File.WriteAllText(Path.Combine(syncSource, "sub", "b.txt"), "b, edited and longer");
+    result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
+    Check(firstSync == 2 && result.FilesCopied == 1 && result.Failures.Count == 0 && File.ReadAllText(Path.Combine(syncTarget, "Documents", "a.txt")) == "a"
+          && File.ReadAllText(Path.Combine(syncTarget, "Documents", "sub", "b.txt")) == "b, edited and longer",
+        $"schedule: the second run copies only the changed file and keeps a file deleted in the source at the destination ({firstSync} then {result.FilesCopied} copied)");
+
     // Review 2026-10-28: "Nax-Copy.exe delete D:" deleted the content of the current folder on D:
     Check(PathNames.IsDriveRelative("D:") && PathNames.IsDriveRelative("D:folder") && !PathNames.IsDriveRelative(@"D:\folder") && !PathNames.IsDriveRelative(@"\\server\share"),
         "paths: \"D:\" and \"D:folder\" count as relative to an invisible current folder, \"D:\\folder\" doesn't");
