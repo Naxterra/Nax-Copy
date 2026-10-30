@@ -29,10 +29,18 @@ public static class ConflictPrompt
                     return;
                 App.Window.ShowAndActivate();
                 var applyToAll = new CheckBox { Content = L.Get("ConflictApplyToAll") };
+                // A fourth answer next to the dialog's three buttons: replace only what changed, for the whole job.
+                var onlyChanged = false;
+                var onlyChangedButton = new Button { Content = L.Get("ConflictOnlyChanged"), HorizontalAlignment = HorizontalAlignment.Stretch };
+                onlyChangedButton.Click += (_, _) =>
+                {
+                    onlyChanged = true;
+                    open?.Hide();
+                };
                 open = new ContentDialog
                 {
                     Title = L.Get("ConflictTitle"),
-                    Content = BuildContent(conflict, applyToAll),
+                    Content = BuildContent(conflict, applyToAll, onlyChangedButton),
                     PrimaryButtonText = L.Get("ConflictReplace"),
                     SecondaryButtonText = L.Get("ConflictKeepBoth"),
                     CloseButtonText = L.Get("ConflictSkip"),
@@ -41,6 +49,11 @@ public static class ConflictPrompt
                     DefaultButton = ContentDialogButton.Close,
                 };
                 var result = await App.Window.ShowDialogAsync(open);
+                if (onlyChanged)
+                {
+                    answer.TrySetResult(new ConflictResolution(ConflictAction.OverwriteIfChanged, ApplyToAll: true));
+                    return;
+                }
                 var action = result switch
                 {
                     ContentDialogResult.Primary => ConflictAction.Overwrite,
@@ -68,7 +81,7 @@ public static class ConflictPrompt
         }, TaskScheduler.Default);
     }
 
-    private static StackPanel BuildContent(ConflictInfo conflict, CheckBox applyToAll)
+    private static StackPanel BuildContent(ConflictInfo conflict, CheckBox applyToAll, Button onlyChanged)
     {
         var sourceNewer = conflict.SourceModifiedUtc > conflict.TargetModifiedUtc;
         var grid = new Grid { ColumnSpacing = 16, RowSpacing = 4 };
@@ -88,6 +101,13 @@ public static class ConflictPrompt
             Style = (Style)Application.Current.Resources["MutedTextStyle"],
         });
         panel.Children.Add(applyToAll);
+        panel.Children.Add(onlyChanged);
+        panel.Children.Add(new TextBlock
+        {
+            Text = L.Get("ConflictOnlyChangedHint"),
+            TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Application.Current.Resources["MutedTextStyle"],
+        });
         return panel;
     }
 

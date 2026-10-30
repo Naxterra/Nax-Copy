@@ -130,6 +130,35 @@ try
     Check(asked == 1, $"ask with apply-to-all asks once (asked {asked})");
     Check(File.Exists(Path.Combine(dst, "tree", "dir3", "sub3", "file0 (2).bin")), "keep both writes 'file0 (2).bin'");
 
+    // "Replace only changed files": the size or the modification time decides, as robocopy does
+    var changedSrc = Path.Combine(root, "changed-src");
+    var changedDst = Path.Combine(root, "changed-dst", "changed-src");
+    Directory.CreateDirectory(changedSrc);
+    Directory.CreateDirectory(changedDst);
+    var stamp = new DateTime(2026, 10, 14, 19, 49, 0, DateTimeKind.Utc);
+    void Pair(string name, string source, string target, DateTime sourceTime, DateTime targetTime)
+    {
+        File.WriteAllText(Path.Combine(changedSrc, name), source);
+        File.SetLastWriteTimeUtc(Path.Combine(changedSrc, name), sourceTime);
+        File.WriteAllText(Path.Combine(changedDst, name), target);
+        File.SetLastWriteTimeUtc(Path.Combine(changedDst, name), targetTime);
+    }
+    Pair("same.csv", "plan v1", "plan v1", stamp, stamp);
+    Pair("grown.csv", "plan v2, longer", "plan v1", stamp, stamp);
+    Pair("edited.csv", "plan v3", "plan v1", stamp.AddMinutes(3), stamp);
+    Pair("older.csv", "plan v0", "plan v1", stamp.AddDays(-1), stamp);
+    result = await Run(new CopyRequest([changedSrc], Path.Combine(root, "changed-dst"), CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.OverwriteIfChanged });
+    Check(result.FilesCopied == 3 && result.FilesSkipped == 1 && result.Failures.Count == 0
+          && File.ReadAllText(Path.Combine(changedDst, "grown.csv")) == "plan v2, longer" && File.ReadAllText(Path.Combine(changedDst, "edited.csv")) == "plan v3"
+          && File.ReadAllText(Path.Combine(changedDst, "older.csv")) == "plan v0" && File.GetLastWriteTimeUtc(Path.Combine(changedDst, "same.csv")) == stamp,
+        $"replace only changed: a file with another size or time is replaced (older ones too), an equal one is skipped ({result.FilesCopied} copied, {result.FilesSkipped} skipped)");
+    asked = 0;
+    Pair("edited.csv", "plan v4", "plan v3", stamp.AddMinutes(9), stamp.AddMinutes(3));
+    result = await Run(new CopyRequest([changedSrc], Path.Combine(root, "changed-dst"), CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Ask },
+        (_, _) => { Interlocked.Increment(ref asked); return Task.FromResult(new ConflictResolution(ConflictAction.OverwriteIfChanged, ApplyToAll: true)); });
+    Check(asked == 1 && result.FilesCopied == 1 && result.FilesSkipped == 3 && File.ReadAllText(Path.Combine(changedDst, "edited.csv")) == "plan v4",
+        $"replace only changed, answered once in the conflict question, applies to the whole job ({asked} asked, {result.FilesCopied} copied, {result.FilesSkipped} skipped)");
+
     // Paste into the same folder makes a numbered copy
     result = await Run(new CopyRequest([Path.Combine(src, "big.bin")], src, CopyMode.Copy));
     Check(File.Exists(Path.Combine(src, "big (2).bin")), "copy into its own folder creates 'big (2).bin'");
@@ -1023,6 +1052,30 @@ try
         Check(result.Failures.Count == 1 && result.Failures[0].Kind == FailureKind.LinkSkipped && Directory.Exists(Path.Combine(withLink, "inner-link"))
               && File.Exists(Path.Combine(root, "with-link-dst", "with-link", "data.txt")) && File.Exists(Path.Combine(linkTarget, "precious.txt")),
             $"move of a folder with a junction inside reports the junction as not copied instead of finishing cleanly ({result.Failures.Count} failures)");
+
+        // "Replace only changed files" in a move between drives: an equal target stays, and its original goes only
+        // after the contents were compared; one that only looks equal (same size and time) is replaced
+        var moveChanged = Path.Combine(otherRoot, "move-changed");
+        var moveChangedDst = Path.Combine(root, "move-changed-dst", "move-changed");
+        Directory.CreateDirectory(moveChanged);
+        Directory.CreateDirectory(moveChangedDst);
+        var moveStamp = new DateTime(2026, 10, 14, 19, 49, 0, DateTimeKind.Utc);
+        void MovePair(string name, string source, string target, DateTime sourceTime)
+        {
+            File.WriteAllText(Path.Combine(moveChanged, name), source);
+            File.SetLastWriteTimeUtc(Path.Combine(moveChanged, name), sourceTime);
+            File.WriteAllText(Path.Combine(moveChangedDst, name), target);
+            File.SetLastWriteTimeUtc(Path.Combine(moveChangedDst, name), moveStamp);
+        }
+        MovePair("equal.pdf", "the same document", "the same document", moveStamp);
+        MovePair("looks-equal.pdf", "new text, same len", "old text, same len", moveStamp);
+        MovePair("edited.pdf", "edited later", "first version", moveStamp.AddHours(1));
+        result = await Run(new CopyRequest([moveChanged], Path.Combine(root, "move-changed-dst"), CopyMode.Move), new CopyOptions { Conflict = ConflictPolicy.OverwriteIfChanged });
+        Check(result.Failures.Count == 0 && !Directory.Exists(moveChanged)
+              && File.ReadAllText(Path.Combine(moveChangedDst, "equal.pdf")) == "the same document"
+              && File.ReadAllText(Path.Combine(moveChangedDst, "looks-equal.pdf")) == "new text, same len"
+              && File.ReadAllText(Path.Combine(moveChangedDst, "edited.pdf")) == "edited later",
+            $"move with replace only changed: equal files keep their target and lose their original, changed ones are replaced, and the source folder is gone ({result.Failures.FirstOrDefault()?.Message})");
 
         // Review 2026-10-28: a file the user skipped kept its source folder, which then counted as foreign content
         var skipSource = Path.Combine(otherRoot, "skip-src");

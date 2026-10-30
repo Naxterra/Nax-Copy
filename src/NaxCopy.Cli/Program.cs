@@ -54,6 +54,7 @@ static async Task<int> RunCopy(CopyMode mode, string[] args)
                     "overwrite" => ConflictPolicy.Overwrite,
                     "skip" => ConflictPolicy.Skip,
                     "newer" => ConflictPolicy.OverwriteIfNewer,
+                    "changed" => ConflictPolicy.OverwriteIfChanged,
                     "keepboth" => ConflictPolicy.KeepBoth,
                     var other => throw new ArgumentException($"Unknown conflict policy '{other}'."),
                 };
@@ -226,7 +227,7 @@ static int Usage()
 
         Options:
           --verify                 compare XXH128 of source and copy (always on for cross-drive moves)
-          --conflict <policy>      ask (default) | overwrite | skip | newer | keepboth
+          --conflict <policy>      ask (default) | overwrite | skip | newer | changed | keepboth
           --threads <n>            parallel small-file copies (default from drive type)
           --large-threads <n>      parallel large-file copies
           --threshold-mb <n>       size from which a file counts as large (default 16)

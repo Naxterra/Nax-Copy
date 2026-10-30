@@ -4,6 +4,7 @@
 
 New:
 
+- **"Replace only changed files"** is a new conflict choice, in the settings and as a button in the conflict question, where it applies to the whole job. A file at the target whose size or modification time differs from the source is replaced, and an equal one is skipped, so copying a folder onto an older copy of itself (to a sync folder, for example) only transfers what changed. In a move, the original of an equal file is deleted once the contents have been compared, and a file that only looks equal is replaced. On the command line it is `--conflict changed`.
 - **Settings can be exported and imported** with two buttons at the bottom of the settings dialog. The file holds the conflict choice, verification, the queue per drive, closing when done, the language and the two Explorer switches. An import fills the dialog, and Save applies it. A file that isn't a Nax-Copy settings export, comes from a newer Nax-Copy or contains an unknown value is refused as a whole, with the reason in the dialog.
 
 Fixes from a review of the whole project:

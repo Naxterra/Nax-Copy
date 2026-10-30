@@ -17,6 +17,8 @@
   <data name="ConflictBody" xml:space="preserve"><value>Im Ziel gibt es bereits eine Datei „{0}“.</value></data>
   <data name="ConflictKeepBoth" xml:space="preserve"><value>Beide behalten</value></data>
   <data name="ConflictNewer" xml:space="preserve"><value>(neuer)</value></data>
+  <data name="ConflictOnlyChanged" xml:space="preserve"><value>Nur geänderte Dateien ersetzen</value></data>
+  <data name="ConflictOnlyChangedHint" xml:space="preserve"><value>Für alle Konflikte in diesem Auftrag: Eine Datei, deren Größe oder Änderungszeit abweicht, wird ersetzt, eine gleiche wird übersprungen. Beim Verschieben wird das Original einer gleichen Datei gelöscht, nachdem die Inhalte verglichen wurden.</value></data>
   <data name="ConflictReplace" xml:space="preserve"><value>Ersetzen</value></data>
   <data name="ConflictSkip" xml:space="preserve"><value>Überspringen</value></data>
   <data name="ConflictSource" xml:space="preserve"><value>Neu</value></data>
@@ -76,6 +78,7 @@
   <data name="PolicyAsk" xml:space="preserve"><value>Fragen</value></data>
   <data name="PolicyKeepBoth" xml:space="preserve"><value>Beide behalten (nummerierte Kopie)</value></data>
   <data name="PolicyOverwrite" xml:space="preserve"><value>Ersetzen</value></data>
+  <data name="PolicyOverwriteIfChanged" xml:space="preserve"><value>Nur geänderte Dateien ersetzen</value></data>
   <data name="PolicyOverwriteIfNewer" xml:space="preserve"><value>Ersetzen, wenn neuer</value></data>
   <data name="PolicySkip" xml:space="preserve"><value>Überspringen</value></data>
   <data name="ProgressBytes" xml:space="preserve"><value>{0} von {1}</value></data>

@@ -383,8 +383,9 @@ public sealed unsafe partial class CopyJob
         var deviceRetries = 0;
         // Targets of direct copies (small file, no conflict) cut off by a lost drive: each may hold a partial file.
         HashSet<string>? cutOff = null;
+        var alreadyThere = false; // a move's target was found equal to the source: nothing to copy, the original goes
 
-        while (true)
+        while (!alreadyThere)
         {
             if (state.Reported != 0)
             {
@@ -446,7 +447,7 @@ public sealed unsafe partial class CopyJob
                     if (SameContent(file.Source, target))
                         break; // the cut-off attempt had finished, or the file is identical anyway
                     // "Replace" as the policy, or as an answer given with "apply to all" (review 2026-10-28).
-                    if ((_conflictOverride >= 0 ? (ConflictPolicy)_conflictOverride : Options.Conflict) == ConflictPolicy.Overwrite)
+                    if ((_conflictOverride >= 0 ? (ConflictPolicy)_conflictOverride : Options.Conflict) is ConflictPolicy.Overwrite or ConflictPolicy.OverwriteIfChanged)
                     {
                         overwrite = true;
                         continue;
@@ -470,6 +471,30 @@ public sealed unsafe partial class CopyJob
                         if (file.Rename)
                             ClearBlockingAttributes(target); // a staged copy clears them only right before the swap (CopyOnce)
                         overwrite = true;
+                        continue;
+                    case ConflictAction.AlreadyThere:
+                        // A move whose target looks unchanged: compare the contents first. Equal, the original is
+                        // deleted below without copying. Different after all, the target is replaced like any changed file.
+                        try
+                        {
+                            if (!Verify(file, target, state))
+                            {
+                                overwrite = true;
+                                continue;
+                            }
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            Fail(file, target, "Verification failed: " + ex.Message, ex.HResult & 0xFFFF, state, verification: true,
+                                kind: FailureKind.VerifyError, detail: ItemFailure.SystemText(ex));
+                            return;
+                        }
+                        Interlocked.Increment(ref Progress.FilesVerified);
+                        alreadyThere = true;
                         continue;
                 }
             }
@@ -498,7 +523,7 @@ public sealed unsafe partial class CopyJob
             return;
         }
 
-        if (!file.Rename && Plan!.Mode == CopyMode.Move && file.CreationUtc != default)
+        if (!file.Rename && Plan!.Mode == CopyMode.Move && file.CreationUtc != default && !alreadyThere)
         {
             // Windows' own move between drives keeps the creation time; CopyFile2 gives the copy a new one.
             try
@@ -511,7 +536,7 @@ public sealed unsafe partial class CopyJob
             }
         }
 
-        if (!file.Rename && _verify)
+        if (!file.Rename && _verify && !alreadyThere) // an equal target was compared already
         {
             try
             {
@@ -889,6 +914,21 @@ public sealed unsafe partial class CopyJob
         return job._cancellation.IsCancellationRequested ? Win32.CopyFile2ProgressCancel : Win32.CopyFile2ProgressContinue;
     }
 
+    /// <summary>
+    /// "Replace only changed files": an existing file with the source's size and modification time (within 2 s, the
+    /// precision of FAT and of some network shares) counts as unchanged. A copy skips it, and a move compares the
+    /// contents and then deletes the original (<see cref="ConflictAction.AlreadyThere"/>). Any other file is replaced.
+    /// </summary>
+    private ConflictAction ByChange(PlannedFile file, string target)
+    {
+        var existing = new FileInfo(Win32.Extended(target));
+        var unchanged = existing.Exists && existing.Length == file.Size
+            && (existing.LastWriteTimeUtc - file.LastWriteUtc).Duration() <= TimeSpan.FromSeconds(2);
+        if (!unchanged)
+            return ConflictAction.Overwrite;
+        return Plan!.Mode == CopyMode.Move ? ConflictAction.AlreadyThere : ConflictAction.Skip;
+    }
+
     private ConflictAction ResolveConflict(PlannedFile file, string target)
     {
         var policy = _conflictOverride >= 0 ? (ConflictPolicy)_conflictOverride : Options.Conflict;
@@ -902,6 +942,8 @@ public sealed unsafe partial class CopyJob
                 return ConflictAction.KeepBoth;
             case ConflictPolicy.OverwriteIfNewer:
                 return file.LastWriteUtc > File.GetLastWriteTimeUtc(target) ? ConflictAction.Overwrite : ConflictAction.Skip;
+            case ConflictPolicy.OverwriteIfChanged:
+                return ByChange(file, target);
         }
 
         if (ConflictResolver is null)
@@ -923,10 +965,11 @@ public sealed unsafe partial class CopyJob
                 {
                     ConflictAction.Overwrite => ConflictPolicy.Overwrite,
                     ConflictAction.KeepBoth => ConflictPolicy.KeepBoth,
+                    ConflictAction.OverwriteIfChanged => ConflictPolicy.OverwriteIfChanged,
                     _ => ConflictPolicy.Skip,
                 }));
             }
-            return resolution.Action;
+            return resolution.Action == ConflictAction.OverwriteIfChanged ? ByChange(file, target) : resolution.Action;
         }
         finally
         {

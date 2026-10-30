@@ -17,6 +17,8 @@
   <data name="ConflictBody" xml:space="preserve"><value>The destination already has a file named “{0}”.</value></data>
   <data name="ConflictKeepBoth" xml:space="preserve"><value>Keep both</value></data>
   <data name="ConflictNewer" xml:space="preserve"><value>(newer)</value></data>
+  <data name="ConflictOnlyChanged" xml:space="preserve"><value>Replace only changed files</value></data>
+  <data name="ConflictOnlyChangedHint" xml:space="preserve"><value>For all conflicts in this job: a file whose size or modification time differs is replaced, an identical one is skipped. In a move, the original of an identical file is deleted once the contents have been compared.</value></data>
   <data name="ConflictReplace" xml:space="preserve"><value>Replace</value></data>
   <data name="ConflictSkip" xml:space="preserve"><value>Skip</value></data>
   <data name="ConflictSource" xml:space="preserve"><value>New</value></data>
@@ -76,6 +78,7 @@
   <data name="PolicyAsk" xml:space="preserve"><value>Ask</value></data>
   <data name="PolicyKeepBoth" xml:space="preserve"><value>Keep both (numbered copy)</value></data>
   <data name="PolicyOverwrite" xml:space="preserve"><value>Replace</value></data>
+  <data name="PolicyOverwriteIfChanged" xml:space="preserve"><value>Replace only changed files</value></data>
   <data name="PolicyOverwriteIfNewer" xml:space="preserve"><value>Replace if newer</value></data>
   <data name="PolicySkip" xml:space="preserve"><value>Skip</value></data>
   <data name="ProgressBytes" xml:space="preserve"><value>{0} of {1}</value></data>

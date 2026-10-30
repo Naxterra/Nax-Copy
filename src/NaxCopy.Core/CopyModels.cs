@@ -3,9 +3,19 @@ namespace NaxCopy.Core;
 public enum CopyMode { Copy, Move, Delete }
 
 /// <summary>What to do when a target file already exists. <see cref="Ask"/> defers to <see cref="CopyJob.ConflictResolver"/>.</summary>
-public enum ConflictPolicy { Ask, Overwrite, Skip, OverwriteIfNewer, KeepBoth }
+/// <summary>
+/// What to do when a file already exists at the target. <see cref="OverwriteIfChanged"/> replaces it only when its size
+/// or modification time differs from the source, and leaves an equal one alone (in a move, its original is deleted once
+/// the contents are checked to be equal). New values go at the end: settings files store the names.
+/// </summary>
+public enum ConflictPolicy { Ask, Overwrite, Skip, OverwriteIfNewer, KeepBoth, OverwriteIfChanged }
 
-public enum ConflictAction { Overwrite, Skip, KeepBoth }
+/// <summary>
+/// <see cref="OverwriteIfChanged"/> is an answer of the conflict question that the job turns into <see cref="Overwrite"/>,
+/// <see cref="Skip"/> or <see cref="AlreadyThere"/>. <see cref="AlreadyThere"/> means that the target of a move looks
+/// unchanged. The contents are then compared, and only when they are equal is the original deleted without copying.
+/// </summary>
+public enum ConflictAction { Overwrite, Skip, KeepBoth, OverwriteIfChanged, AlreadyThere }
 
 public enum JobState { Pending, Planning, Running, Paused, Verifying, Completed, Cancelled, Failed }
 

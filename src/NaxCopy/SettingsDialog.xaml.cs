@@ -7,7 +7,7 @@ namespace NaxCopy;
 
 public sealed partial class SettingsDialog : ContentDialog
 {
-    private static readonly ConflictPolicy[] Policies = [ConflictPolicy.Ask, ConflictPolicy.Overwrite, ConflictPolicy.OverwriteIfNewer, ConflictPolicy.Skip, ConflictPolicy.KeepBoth];
+    private static readonly ConflictPolicy[] Policies = [ConflictPolicy.Ask, ConflictPolicy.Overwrite, ConflictPolicy.OverwriteIfChanged, ConflictPolicy.OverwriteIfNewer, ConflictPolicy.Skip, ConflictPolicy.KeepBoth];
     private static readonly string[] Languages = [.. SettingsTransfer.Languages];
 
     public SettingsDialog()
