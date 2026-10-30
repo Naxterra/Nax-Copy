@@ -1,11 +1,16 @@
 # Changelog
 
+## 0.1.15 (2026-10-30)
+
+New:
+
+- **"Replace only changed files"** is a new conflict choice, in the settings and as a button in the conflict question, where it applies to the whole job. A file at the target whose size or modification time differs from the source is replaced, and an equal one is skipped, so copying a folder onto an older copy of itself (to a sync folder, for example) only transfers what changed. In a move, the original of an equal file is deleted once the contents have been compared, and a file that only looks equal is replaced. On the command line it is `--conflict changed`.
+- **Scheduled syncs.** "Zeitpläne" in the window lists them and creates, edits, runs and deletes them. A schedule keeps a copy of folders and files up to date in a destination folder (on a cloud drive, for example) at a set time on chosen days. A single folder's files and subfolders go straight into the destination, and with several folders and files each goes in under its own name. Folder names such as `$Temp` can be left out at any depth. Each run copies only new and changed files and never deletes anything at the destination. Windows' Task Scheduler starts the runs for the current user without administrator rights, also when Nax-Copy is closed, and catches up a run missed while the PC was off at the next sign-in. A run works without a window and opens it only when something fails, and every run appears in the history. An uninstall removes the user's schedule tasks.
+
 ## 0.1.14 (2026-10-28)
 
 New:
 
-- **Scheduled syncs.** "Zeitpläne" in the window lists them and creates, edits, runs and deletes them. A schedule keeps a copy of folders and files up to date in a destination folder (on a cloud drive, for example) at a set time on chosen days. A single folder's files and subfolders go straight into the destination, and with several folders and files each goes in under its own name. Folder names such as `$Temp` can be left out at any depth. Each run copies only new and changed files and never deletes anything at the destination. Windows' Task Scheduler starts the runs for the current user without administrator rights, also when Nax-Copy is closed, and catches up a run missed while the PC was off at the next sign-in. A run works without a window and opens it only when something fails, and every run appears in the history. An uninstall removes the user's schedule tasks.
-- **"Replace only changed files"** is a new conflict choice, in the settings and as a button in the conflict question, where it applies to the whole job. A file at the target whose size or modification time differs from the source is replaced, and an equal one is skipped, so copying a folder onto an older copy of itself (to a sync folder, for example) only transfers what changed. In a move, the original of an equal file is deleted once the contents have been compared, and a file that only looks equal is replaced. On the command line it is `--conflict changed`.
 - **Settings can be exported and imported** with two buttons at the bottom of the settings dialog. The file holds the conflict choice, verification, the queue per drive, closing when done, the language and the two Explorer switches. An import fills the dialog, and Save applies it. A file that isn't a Nax-Copy settings export, comes from a newer Nax-Copy or contains an unknown value is refused as a whole, with the reason in the dialog.
 
 Fixes from a review of the whole project:
