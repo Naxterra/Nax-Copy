@@ -152,6 +152,23 @@ try
           && File.ReadAllText(Path.Combine(changedDst, "grown.csv")) == "plan v2, longer" && File.ReadAllText(Path.Combine(changedDst, "edited.csv")) == "plan v3"
           && File.ReadAllText(Path.Combine(changedDst, "older.csv")) == "plan v0" && File.GetLastWriteTimeUtc(Path.Combine(changedDst, "same.csv")) == stamp,
         $"replace only changed: a file with another size or time is replaced (older ones too), an equal one is skipped ({result.FilesCopied} copied, {result.FilesSkipped} skipped)");
+    // Review 2026-10-30: within one drive a move is a rename, and the original of an equal file stayed while it counted as moved
+    var renameChanged = Path.Combine(root, "rename-changed");
+    var renameChangedDst = Path.Combine(root, "rename-changed-dst", "rename-changed");
+    Directory.CreateDirectory(renameChanged);
+    Directory.CreateDirectory(renameChangedDst);
+    foreach (var (name, content, existing) in new[] { ("equal.txt", "same", "same"), ("edited.txt", "new version", "old") })
+    {
+        File.WriteAllText(Path.Combine(renameChanged, name), content);
+        File.SetLastWriteTimeUtc(Path.Combine(renameChanged, name), stamp);
+        File.WriteAllText(Path.Combine(renameChangedDst, name), existing);
+        File.SetLastWriteTimeUtc(Path.Combine(renameChangedDst, name), stamp);
+    }
+    result = await Run(new CopyRequest([renameChanged], Path.Combine(root, "rename-changed-dst"), CopyMode.Move), new CopyOptions { Conflict = ConflictPolicy.OverwriteIfChanged });
+    Check(result.Failures.Count == 0 && !Directory.Exists(renameChanged) && File.ReadAllText(Path.Combine(renameChangedDst, "equal.txt")) == "same"
+          && File.ReadAllText(Path.Combine(renameChangedDst, "edited.txt")) == "new version",
+        $"move within one drive with replace only changed: the original of an equal file is deleted, a changed one replaces the target, and the source folder is gone ({result.Failures.FirstOrDefault()?.Message})");
+
     asked = 0;
     Pair("edited.csv", "plan v4", "plan v3", stamp.AddMinutes(9), stamp.AddMinutes(3));
     result = await Run(new CopyRequest([changedSrc], Path.Combine(root, "changed-dst"), CopyMode.Copy), new CopyOptions { Conflict = ConflictPolicy.Ask },

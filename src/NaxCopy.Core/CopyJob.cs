@@ -292,7 +292,7 @@ public sealed unsafe partial class CopyJob
     /// </summary>
     private void RecordSourceFolders(CopyPlan plan)
     {
-        foreach (var folder in plan.Files.Where(static f => !f.Rename).Select(static f => Path.GetDirectoryName(f.Source)).OfType<string>()
+        foreach (var folder in plan.Files.Select(static f => Path.GetDirectoryName(f.Source)).OfType<string>() // renames too: an equal target deletes their original
                      .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (plan.SourceFolders.ContainsKey(folder))
@@ -559,14 +559,17 @@ public sealed unsafe partial class CopyJob
             }
         }
 
-        if (!file.Rename && Plan!.Mode == CopyMode.Move && FileIdentity.Same(file.Source, target))
+        // A copied original goes once its copy is checked. So does the original of a rename (a move within one drive)
+        // whose target was found equal to it, since the rename itself couldn't happen (review 2026-10-30).
+        var deletesOriginal = Plan!.Mode == CopyMode.Move && (!file.Rename || alreadyThere);
+        if (deletesOriginal && FileIdentity.Same(file.Source, target))
         {
             // Last guard before deleting an original: never when "the copy" is the original itself.
             Fail(file, target, "Source and target are the same file; nothing was deleted.", 0, state, kind: FailureKind.SameFile);
             return;
         }
 
-        if (!file.Rename && Plan!.Mode == CopyMode.Move && DeleteSource(file.Source) is { } deleteError)
+        if (deletesOriginal && DeleteSource(file.Source) is { } deleteError)
         {
             Fail(file, target, "Copied, but the source could not be deleted: " + deleteError.Message, deleteError.HResult & 0xFFFF, state,
                 kind: FailureKind.SourceNotDeleted, detail: ItemFailure.SystemText(deleteError));
@@ -921,6 +924,8 @@ public sealed unsafe partial class CopyJob
     /// </summary>
     private ConflictAction ByChange(PlannedFile file, string target)
     {
+        if (file.IsDirectory)
+            return ConflictAction.Overwrite; // a folder against an existing file: reported as such, never compared
         var existing = new FileInfo(Win32.Extended(target));
         var unchanged = existing.Exists && existing.Length == file.Size
             && (existing.LastWriteTimeUtc - file.LastWriteUtc).Duration() <= TimeSpan.FromSeconds(2);
