@@ -30,6 +30,12 @@ public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destinati
     /// (a retry deletes exactly the items that failed, not whatever is in their folders by now).
     /// </summary>
     public IReadOnlyList<string> RemoveIfEmpty { get; init; } = [];
+
+    /// <summary>
+    /// A source folder's contents go straight into <see cref="Destination"/> instead of into a subfolder with the
+    /// source's name, so the destination becomes the copy of the folder (as robocopy does). Used by scheduled syncs.
+    /// </summary>
+    public bool ContentsOnly { get; init; }
 }
 
 public sealed class CopyOptions

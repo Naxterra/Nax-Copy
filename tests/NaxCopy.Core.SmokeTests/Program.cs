@@ -772,18 +772,17 @@ try
     var missingSchedules = ScheduleStore.TryLoad();
     ScheduleStore.FilePath = schedulesPath;
     Check(unreadableSchedules is null && missingSchedules is { Count: 0 }, "schedule: an unreadable schedules file is reported as unreadable, a missing one as empty");
-    // Review 2026-10-30: two sources with the same folder name landed in the same place and overwrote each other
-    Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "docs")], Destination = syncTarget }) == ScheduleProblem.SameFolderName
-          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "Photos")], Destination = syncTarget }) is null,
-        "schedule: two folders with the same name are refused, because they would overwrite each other in the destination");
+    // 2026-10-30: the destination is the copy of one folder, so a second folder's contents would mix with it
+    Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "Photos")], Destination = syncTarget }) == ScheduleProblem.MoreThanOneSource,
+        "schedule: a second folder is refused, because its contents would mix with the first one's in the destination");
     result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
     var firstSync = result.FilesCopied;
     File.Delete(Path.Combine(syncSource, "a.txt")); // deleted in the source after the first run
     File.WriteAllText(Path.Combine(syncSource, "sub", "b.txt"), "b, edited and longer");
     result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
-    Check(firstSync == 2 && result.FilesCopied == 1 && result.Failures.Count == 0 && File.ReadAllText(Path.Combine(syncTarget, "Documents", "a.txt")) == "a"
-          && File.ReadAllText(Path.Combine(syncTarget, "Documents", "sub", "b.txt")) == "b, edited and longer",
-        $"schedule: the second run copies only the changed file and keeps a file deleted in the source at the destination ({firstSync} then {result.FilesCopied} copied)");
+    Check(firstSync == 2 && result.FilesCopied == 1 && result.Failures.Count == 0 && File.ReadAllText(Path.Combine(syncTarget, "a.txt")) == "a"
+          && File.ReadAllText(Path.Combine(syncTarget, "sub", "b.txt")) == "b, edited and longer" && !Directory.Exists(Path.Combine(syncTarget, "Documents")),
+        $"schedule: the destination becomes the copy of the folder (no extra level), the second run copies only the changed file, and a file deleted in the source stays at the destination ({firstSync} then {result.FilesCopied} copied)");
 
     // Review 2026-10-28: "Nax-Copy.exe delete D:" deleted the content of the current folder on D:
     Check(PathNames.IsDriveRelative("D:") && PathNames.IsDriveRelative("D:folder") && !PathNames.IsDriveRelative(@"D:\folder") && !PathNames.IsDriveRelative(@"\\server\share"),

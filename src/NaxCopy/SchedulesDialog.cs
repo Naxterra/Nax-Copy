@@ -19,8 +19,8 @@ public sealed class SchedulesDialog
 
     // The form's controls, filled when a schedule is edited.
     private readonly TextBox _name = new() { Header = L.Get("ScheduleName") };
-    private readonly StackPanel _sourceList = new() { Spacing = 4 };
-    private readonly List<string> _sources = [];
+    private readonly TextBlock _source = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private string _sourcePath = "";
     private readonly TextBlock _destination = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private string _destinationPath = "";
     private readonly TimePicker _time = new() { Header = L.Get("ScheduleTime"), ClockIdentifier = "24HourClock" };
@@ -83,7 +83,7 @@ public sealed class SchedulesDialog
     {
         var panel = new StackPanel { Spacing = 2 };
         panel.Children.Add(new TextBlock { Text = schedule.Name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        panel.Children.Add(new TextBlock { Text = L.Plural("ScheduleSummary", schedule.Sources.Count, schedule.Sources.Count, schedule.Destination), TextWrapping = TextWrapping.Wrap, Style = Muted });
+        panel.Children.Add(new TextBlock { Text = L.Format("ScheduleSummary", string.Join(", ", schedule.Sources), schedule.Destination), TextWrapping = TextWrapping.Wrap, Style = Muted });
         var when = When(schedule);
         panel.Children.Add(new TextBlock { Text = schedule.Enabled ? when : $"{when} ({L.Get("ScheduleOff")})", Style = Muted });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
@@ -121,27 +121,30 @@ public sealed class SchedulesDialog
 
     private ScrollViewer BuildForm()
     {
-        var addSource = new Button { Content = L.Get("ScheduleAddSource") };
-        addSource.Click += async (_, _) => await AddSourceAsync();
-        var chooseDestination = new Button { Content = L.Get("ScheduleChooseDestination") };
-        chooseDestination.Click += async (_, _) => await ChooseDestinationAsync();
-        var destinationRow = new Grid { ColumnSpacing = 8 };
-        destinationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        destinationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(chooseDestination, 1);
-        destinationRow.Children.Add(_destination);
-        destinationRow.Children.Add(chooseDestination);
         var days = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (var (_, box) in _days)
             days.Children.Add(box);
 
         var form = new StackPanel { Spacing = 10, MaxWidth = 540 };
         form.Children.Add(_name);
-        form.Children.Add(new TextBlock { Text = L.Get("ScheduleSources") });
-        form.Children.Add(_sourceList);
-        form.Children.Add(addSource);
+        form.Children.Add(new TextBlock { Text = L.Get("ScheduleSource") });
+        form.Children.Add(FolderRow(_source, async () =>
+        {
+            if (await PickFolderAsync() is { } folder)
+            {
+                _sourcePath = folder;
+                RefreshFolders();
+            }
+        }));
         form.Children.Add(new TextBlock { Text = L.Get("ScheduleDestination") });
-        form.Children.Add(destinationRow);
+        form.Children.Add(FolderRow(_destination, async () =>
+        {
+            if (await PickFolderAsync() is { } folder)
+            {
+                _destinationPath = folder;
+                RefreshFolders();
+            }
+        }));
         form.Children.Add(_time);
         form.Children.Add(new TextBlock { Text = L.Get("ScheduleDays") });
         form.Children.Add(days);
@@ -155,16 +158,14 @@ public sealed class SchedulesDialog
     {
         _editing = schedule ?? new SyncSchedule();
         _name.Text = _editing.Name;
-        _sources.Clear();
-        _sources.AddRange(_editing.Sources);
+        _sourcePath = _editing.Sources.FirstOrDefault() ?? "";
         _destinationPath = _editing.Destination;
         _time.Time = _editing.Time.ToTimeSpan();
         foreach (var (day, box) in _days)
             box.IsChecked = _editing.Days.Contains(day);
         _enabled.IsOn = _editing.Enabled;
         _message.Visibility = Visibility.Collapsed;
-        RefreshSources();
-        RefreshDestination();
+        RefreshFolders();
         _dialog.Content = _form ??= BuildForm();
         _dialog.PrimaryButtonText = L.Get("ScheduleSave");
         _dialog.SecondaryButtonText = L.Get("ScheduleBack");
@@ -172,30 +173,24 @@ public sealed class SchedulesDialog
         _dialog.DefaultButton = ContentDialogButton.Primary;
     }
 
-    private void RefreshSources()
+    /// <summary>A folder path with its "Choose…" button.</summary>
+    private static Grid FolderRow(TextBlock path, Func<Task> choose)
     {
-        _sourceList.Children.Clear();
-        if (_sources.Count == 0)
-            _sourceList.Children.Add(new TextBlock { Text = L.Get("ScheduleNoSources"), Style = Muted });
-        foreach (var source in _sources.ToList())
-        {
-            var row = new Grid { ColumnSpacing = 8 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var remove = MakeButton(L.Get("ScheduleRemoveSource"), () =>
-            {
-                _sources.Remove(source);
-                RefreshSources();
-            });
-            Grid.SetColumn(remove, 1);
-            row.Children.Add(new TextBlock { Text = source, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(remove);
-            _sourceList.Children.Add(row);
-        }
+        var button = new Button { Content = L.Get("ScheduleChooseFolder") };
+        button.Click += async (_, _) => await choose();
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(button, 1);
+        row.Children.Add(path);
+        row.Children.Add(button);
+        return row;
     }
 
-    private void RefreshDestination()
+    private void RefreshFolders()
     {
+        _source.Text = _sourcePath.Length > 0 ? _sourcePath : L.Get("ScheduleNoSource");
+        _source.Style = _sourcePath.Length > 0 ? null : Muted;
         _destination.Text = _destinationPath.Length > 0 ? _destinationPath : L.Get("ScheduleNoDestination");
         _destination.Style = _destinationPath.Length > 0 ? null : Muted;
     }
@@ -214,23 +209,6 @@ public sealed class SchedulesDialog
         }
     }
 
-    private async Task AddSourceAsync()
-    {
-        if (await PickFolderAsync() is { } folder && !_sources.Contains(folder, StringComparer.OrdinalIgnoreCase))
-        {
-            _sources.Add(folder);
-            RefreshSources();
-        }
-    }
-
-    private async Task ChooseDestinationAsync()
-    {
-        if (await PickFolderAsync() is { } folder)
-        {
-            _destinationPath = folder;
-            RefreshDestination();
-        }
-    }
 
     private void ShowMessage(string text)
     {
@@ -251,7 +229,7 @@ public sealed class SchedulesDialog
         {
             Id = _editing.Id,
             Name = _name.Text.Trim(),
-            Sources = [.. _sources],
+            Sources = _sourcePath.Length > 0 ? [_sourcePath] : [],
             Destination = _destinationPath,
             Time = TimeOnly.FromTimeSpan(_time.Time),
             Days = [.. _days.Where(static d => d.Box.IsChecked == true).Select(static d => d.Day)],

@@ -7,7 +7,9 @@ using System.Xml.Linq;
 namespace NaxCopy.Core;
 
 /// <summary>
-/// A scheduled one-way sync: the source folders are copied into the destination at the given time on the given days.
+/// A scheduled one-way sync: the source folder's contents are copied into the destination folder at the given time on
+/// the given days, so the destination becomes the copy of the source. <see cref="Sources"/> holds exactly one folder
+/// (a list, so that schedules saved before 2026-10-30 still load).
 /// Only new and changed files are copied (<see cref="ConflictPolicy.OverwriteIfChanged"/>), and nothing at the
 /// destination is ever deleted, so a file deleted by mistake in a source survives in the copy. (A file changed or
 /// damaged in a source is copied over the destination's copy at the next run, as any change is.)
@@ -23,7 +25,7 @@ public sealed class SyncSchedule
     public bool Enabled { get; set; } = true;
 }
 
-public enum ScheduleProblem { NoName, NoSources, SourceNotFullPath, NoDestination, DestinationInsideSource, SourceInsideDestination, NoDays, SameFolderName }
+public enum ScheduleProblem { NoName, NoSources, SourceNotFullPath, NoDestination, DestinationInsideSource, SourceInsideDestination, NoDays, MoreThanOneSource }
 
 /// <summary>The schedules of this user, in %LOCALAPPDATA%\NaxCopy\schedules.json.</summary>
 public static class ScheduleStore
@@ -104,23 +106,18 @@ public static class ScheduledSync
             return ScheduleProblem.SourceInsideDestination;
         if (schedule.Days.Count == 0)
             return ScheduleProblem.NoDays;
-        // Each source lands in the destination under its own name (a drive root under its letter), so two sources with
-        // the same name would overwrite each other's files on every run (review 2026-10-30).
-        if (schedule.Sources.Select(TargetName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != schedule.Sources.Count)
-            return ScheduleProblem.SameFolderName;
+        // One source per schedule: its contents go straight into the destination, so a second source's contents would
+        // mix with them and overwrite files of the same name (review 2026-10-30). Several folders take several schedules.
+        if (schedule.Sources.Count > 1)
+            return ScheduleProblem.MoreThanOneSource;
         return null;
     }
 
-    /// <summary>The name a source gets in the destination, as the copy planner gives it.</summary>
-    private static string TargetName(string source)
-    {
-        var full = Path.GetFullPath(source);
-        var name = Path.GetFileName(full.TrimEnd('\\'));
-        return string.IsNullOrEmpty(name) || Path.GetPathRoot(full)?.TrimEnd('\\') == full.TrimEnd('\\') ? full.TrimEnd('\\', ':') : name;
-    }
-
-    /// <summary>One copy job for all source folders; each lands in the destination under its own name.</summary>
-    public static CopyRequest Request(SyncSchedule schedule) => new([.. schedule.Sources], schedule.Destination, CopyMode.Copy);
+    /// <summary>
+    /// The destination becomes the copy of the source folder: its files and subfolders go straight into it, not into a
+    /// subfolder with the source's name (the owner's request of 2026-10-30, as robocopy does it).
+    /// </summary>
+    public static CopyRequest Request(SyncSchedule schedule) => new([.. schedule.Sources], schedule.Destination, CopyMode.Copy) { ContentsOnly = true };
 
     /// <summary>Only new and changed files, never a question: nobody is there to answer it.</summary>
     public static CopyOptions CreateOptions(AppSettings settings) => new() { Conflict = ConflictPolicy.OverwriteIfChanged, Verify = settings.Verify };

@@ -121,9 +121,11 @@ public static class CopyPlanner
             var name = Path.GetFileName(source);
             if (string.IsNullOrEmpty(name))
                 name = source.TrimEnd('\\', ':'); // a drive root such as E:\ becomes a folder named E
-            var target = Path.Combine(destination, name);
+            // A folder's contents straight into the destination, or the folder itself under its own name.
+            var contentsOnly = request.ContentsOnly && isDirectory;
+            var target = contentsOnly ? destination : Path.Combine(destination, name);
             var resolvedSource = FileIdentity.FinalPath(source) ?? source;
-            var resolvedTarget = Path.Combine(resolvedDestination, name);
+            var resolvedTarget = contentsOnly ? resolvedDestination : Path.Combine(resolvedDestination, name);
 
             if (isDirectory && (IsSameOrInside(destination, source) || IsSameOrInside(resolvedDestination, resolvedSource)))
             {
