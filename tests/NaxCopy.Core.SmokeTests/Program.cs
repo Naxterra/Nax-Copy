@@ -772,9 +772,14 @@ try
     var missingSchedules = ScheduleStore.TryLoad();
     ScheduleStore.FilePath = schedulesPath;
     Check(unreadableSchedules is null && missingSchedules is { Count: 0 }, "schedule: an unreadable schedules file is reported as unreadable, a missing one as empty");
-    // 2026-10-30: the destination is the copy of one folder, so a second folder's contents would mix with it
-    Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "Photos")], Destination = syncTarget }) == ScheduleProblem.MoreThanOneSource,
-        "schedule: a second folder is refused, because its contents would mix with the first one's in the destination");
+    // 2026-10-30: several sources go in under their names, so two of one name, or one inside another, are refused
+    Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "Photos")], Destination = syncTarget }) is null
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "docs")], Destination = syncTarget }) == ScheduleProblem.SameName
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a"), Path.Combine(root, "a", "Docs")], Destination = syncTarget }) == ScheduleProblem.SourceInsideSource
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [syncSource], Destination = syncTarget, ExcludedFolders = ["$Temp", "cache*"] }) is null
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [syncSource], Destination = syncTarget, ExcludedFolders = [@"sub\$Temp"] }) == ScheduleProblem.InvalidExcludedFolder
+          && ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [syncSource], Destination = syncTarget, ExcludedFolders = ["*"] }) == ScheduleProblem.InvalidExcludedFolder,
+        "schedule: several sources pass, two of the same name or one inside another are refused, and a left-out folder must be a plain name that isn't only wildcards");
     File.SetAttributes(syncSource, FileAttributes.Directory | FileAttributes.Hidden); // like a drive root, which is hidden and system
     result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
     var firstSync = result.FilesCopied;
@@ -787,6 +792,57 @@ try
     Check(firstSync == 2 && result.FilesCopied == 1 && result.Failures.Count == 0 && File.ReadAllText(Path.Combine(syncTarget, "a.txt")) == "a"
           && File.ReadAllText(Path.Combine(syncTarget, "sub", "b.txt")) == "b, edited and longer" && !Directory.Exists(Path.Combine(syncTarget, "Documents")),
         $"schedule: the destination becomes the copy of the folder (no extra level), the second run copies only the changed file, and a file deleted in the source stays at the destination ({firstSync} then {result.FilesCopied} copied)");
+    // 2026-10-30: folders and files together, with $Temp left out at any depth (the owner's example F:\Obsidian\$Temp)
+    var vault = Path.Combine(syncRoot, "Obsidian");
+    var looseFile = Path.Combine(syncRoot, "todo.txt");
+    Directory.CreateDirectory(Path.Combine(vault, "$Temp"));
+    Directory.CreateDirectory(Path.Combine(vault, "Notes", "$temp"));
+    File.WriteAllText(Path.Combine(vault, "note.md"), "n");
+    File.WriteAllText(Path.Combine(vault, "$Temp", "scratch.md"), "s");
+    File.WriteAllText(Path.Combine(vault, "Notes", "$temp", "scratch.md"), "s");
+    File.WriteAllText(Path.Combine(vault, "Notes", "kept.md"), "k");
+    File.WriteAllText(looseFile, "t");
+    // Review 2026-10-30: a left-out name that is a junction counted as a skipped link, so the run failed
+    Directory.CreateDirectory(Path.Combine(vault, "Archive"));
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{Path.Combine(vault, "Archive", "$Temp")}\" \"{syncSource}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+    var severalTarget = Path.Combine(syncRoot, "Several");
+    var severalSchedule = new SyncSchedule { Name = "Vault and list", Sources = [vault, looseFile], Destination = severalTarget, ExcludedFolders = ["$Temp"] };
+    result = await new CopyJob(ScheduledSync.Request(severalSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
+    Check(result.FilesCopied == 3 && result.Failures.Count == 0 && File.Exists(Path.Combine(severalTarget, "Obsidian", "note.md"))
+          && File.Exists(Path.Combine(severalTarget, "Obsidian", "Notes", "kept.md")) && File.ReadAllText(Path.Combine(severalTarget, "todo.txt")) == "t"
+          && !Directory.Exists(Path.Combine(severalTarget, "Obsidian", "$Temp")) && !Directory.Exists(Path.Combine(severalTarget, "Obsidian", "Notes", "$temp")),
+        $"schedule: several folders and files each go in under their own name, and a left-out folder name is skipped at every depth without counting as a failure, also when it is a junction ({result.FilesCopied} copied, {result.Failures.Count} failed)");
+    // Review 2026-10-30: adding or removing a source moved where the existing copy landed
+    Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [vault, looseFile], Destination = severalTarget, ContentsOnly = true }) == ScheduleProblem.SingleFolderLayout
+          && ScheduledSync.Request(new SyncSchedule { Sources = [vault], Destination = severalTarget, ContentsOnly = false }).ContentsOnly == false
+          && ScheduledSync.Request(new SyncSchedule { Sources = [vault, looseFile], Destination = severalTarget }).ContentsOnly == false,
+        "schedule: one that copies a folder's contents straight into the destination refuses a second source, and one with its sources under their names keeps that with a single source left");
+    // Review 2026-10-30: "Sources": null in a hand-edited file made the checks throw
+    var nullLists = System.Text.Json.JsonSerializer.Deserialize<List<SyncSchedule>>("""[{"Name":"x","Sources":null,"ExcludedFolders":null,"Days":null}]""")!;
+    Check(ScheduledSync.Problem(nullLists[0]) == ScheduleProblem.NoSources && nullLists[0].ExcludedFolders.Count == 0 && nullLists[0].Days.Count == 0,
+        "schedule: lists written as null in the schedules file count as empty instead of crashing the check");
+    Check(CopyPlanner.ItemName(@"E:\") == "E" && CopyPlanner.ItemName(@"\\server\share") == "share" && CopyPlanner.ItemName(@"\\server\share\") == "share" && CopyPlanner.ItemName(@"C:\Data\Docs\") == "Docs",
+        "paths: a drive root is named by its letter and a share root by its share name, never by its full path");
+    Check(ScheduledSync.Request(new SyncSchedule { Sources = [vault], Destination = severalTarget, ExcludedFolders = ["$Temp"] }) is { ContentsOnly: true, ExcludedFolderNames: ["$Temp"] }
+          && CopyPlanner.Plan(new CopyRequest([vault], severalTarget, CopyMode.Copy) { ContentsOnly = true, ExcludedFolderNames = ["Obsid*"] }) is { } rootPlan
+          && rootPlan.Directories[0].Source == vault && rootPlan.Files.Any(f => f.Source == Path.Combine(vault, "note.md")),
+        "schedule: a single folder still goes straight into the destination, and a left-out name never skips the chosen folder itself");
+    // Review 2026-10-30: a retry read the unreadable source folder again and gave the destination its attributes
+    var syncPlan = CopyPlanner.Plan(ScheduledSync.Request(syncSchedule));
+    var syncRetry = CopyPlan.ForRetry(syncPlan, [new ItemFailure(syncSource, syncPlan.Destination, "Access is denied.", 5)]);
+    Check(syncRetry.Directories.Count(d => string.Equals(d.Target, syncPlan.Destination, StringComparison.OrdinalIgnoreCase)) >= 2
+          && syncRetry.Directories.Where(d => string.Equals(d.Target, syncPlan.Destination, StringComparison.OrdinalIgnoreCase)).All(static d => d.KeepTarget),
+        "schedule: a source folder read again on retry still leaves the destination folder's own attributes alone");
+    var moveRefused = false;
+    try
+    {
+        CopyPlanner.Plan(new CopyRequest([vault], severalTarget, CopyMode.Move) { ExcludedFolderNames = ["$Temp"] });
+    }
+    catch (ArgumentException)
+    {
+        moveRefused = true;
+    }
+    Check(moveRefused && Directory.Exists(Path.Combine(vault, "$Temp")), "schedule: a move with left-out folders is refused before anything happens, because it would leave the source half moved");
 
     // Review 2026-10-28: "Nax-Copy.exe delete D:" deleted the content of the current folder on D:
     Check(PathNames.IsDriveRelative("D:") && PathNames.IsDriveRelative("D:folder") && !PathNames.IsDriveRelative(@"D:\folder") && !PathNames.IsDriveRelative(@"\\server\share"),

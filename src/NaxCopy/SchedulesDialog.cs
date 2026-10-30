@@ -19,8 +19,17 @@ public sealed class SchedulesDialog
 
     // The form's controls, filled when a schedule is edited.
     private readonly TextBox _name = new() { Header = L.Get("ScheduleName") };
-    private readonly TextBlock _source = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-    private string _sourcePath = "";
+    private readonly StackPanel _sourceList = new() { Spacing = 4 };
+    private readonly List<string> _sourcePaths = [];
+    private readonly TextBlock _layout = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBox _excluded = new()
+    {
+        Header = L.Get("ScheduleExcluded"),
+        PlaceholderText = "$Temp",
+        AcceptsReturn = true,
+        TextWrapping = TextWrapping.Wrap,
+        MinHeight = 60,
+    };
     private readonly TextBlock _destination = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private string _destinationPath = "";
     private readonly TimePicker _time = new() { Header = L.Get("ScheduleTime"), ClockIdentifier = "24HourClock" };
@@ -84,14 +93,16 @@ public sealed class SchedulesDialog
         var panel = new StackPanel { Spacing = 2 };
         panel.Children.Add(new TextBlock { Text = schedule.Name, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
         panel.Children.Add(new TextBlock { Text = L.Format("ScheduleSummary", string.Join(", ", schedule.Sources), schedule.Destination), TextWrapping = TextWrapping.Wrap, Style = Muted });
+        if (schedule.ExcludedFolders.Count > 0)
+            panel.Children.Add(new TextBlock { Text = L.Format("ScheduleExcludedSummary", string.Join(", ", schedule.ExcludedFolders)), TextWrapping = TextWrapping.Wrap, Style = Muted });
         var when = When(schedule);
         panel.Children.Add(new TextBlock { Text = schedule.Enabled ? when : $"{when} ({L.Get("ScheduleOff")})", Style = Muted });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
         buttons.Children.Add(MakeButton(L.Get("ScheduleEdit"), () => ShowForm(schedule)));
         buttons.Children.Add(MakeButton(L.Get("ScheduleRunNow"), () =>
         {
-            // The same check as before saving: a schedule saved by an older build (two folders, for example) is not
-            // run as it is, because its folders' contents would mix in the destination (review 2026-10-30).
+            // The same check as before saving: a schedule that couldn't be saved as it is now (two sources of the same
+            // name in a file edited by hand, for example) is not run either (review 2026-10-30).
             if (ScheduledSync.Problem(schedule) is { } problem)
             {
                 ShowList(L.Get("ScheduleProblem" + problem));
@@ -135,16 +146,19 @@ public sealed class SchedulesDialog
         var form = new StackPanel { Spacing = 10, MaxWidth = 540 };
         form.Children.Add(_name);
         form.Children.Add(new TextBlock { Text = L.Get("ScheduleSource") });
-        form.Children.Add(FolderRow(_source, async () =>
+        form.Children.Add(_sourceList);
+        var add = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        add.Children.Add(MakeButton(L.Get("ScheduleAddFolder"), async () =>
         {
             if (await PickFolderAsync() is { } folder)
-            {
-                _sourcePath = folder;
-                RefreshFolders();
-            }
+                AddSources([folder]);
         }));
+        add.Children.Add(MakeButton(L.Get("ScheduleAddFiles"), async () => AddSources(await PickFilesAsync(), files: true)));
+        form.Children.Add(add);
+        form.Children.Add(_layout);
+        form.Children.Add(_excluded);
         form.Children.Add(new TextBlock { Text = L.Get("ScheduleDestination") });
-        form.Children.Add(FolderRow(_destination, async () =>
+        form.Children.Add(FolderRow(_destination, L.Get("ScheduleChooseFolder"), async () =>
         {
             if (await PickFolderAsync() is { } folder)
             {
@@ -165,7 +179,10 @@ public sealed class SchedulesDialog
     {
         _editing = schedule ?? new SyncSchedule();
         _name.Text = _editing.Name;
-        _sourcePath = _editing.Sources.FirstOrDefault() ?? "";
+        _sourcePaths.Clear();
+        _sourcePaths.AddRange(_editing.Sources);
+        _pickedFiles.Clear();
+        _excluded.Text = string.Join("\r", _editing.ExcludedFolders);
         _destinationPath = _editing.Destination;
         _time.Time = _editing.Time.ToTimeSpan();
         foreach (var (day, box) in _days)
@@ -180,10 +197,10 @@ public sealed class SchedulesDialog
         _dialog.DefaultButton = ContentDialogButton.Primary;
     }
 
-    /// <summary>A folder path with its "Choose…" button.</summary>
-    private static Grid FolderRow(TextBlock path, Func<Task> choose)
+    /// <summary>A path with its button ("Choose…" or "Remove").</summary>
+    private static Grid FolderRow(TextBlock path, string buttonText, Func<Task> choose)
     {
-        var button = new Button { Content = L.Get("ScheduleChooseFolder") };
+        var button = new Button { Content = buttonText };
         button.Click += async (_, _) => await choose();
         var row = new Grid { ColumnSpacing = 8 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -194,10 +211,51 @@ public sealed class SchedulesDialog
         return row;
     }
 
+    /// <summary>
+    /// The form still copies into the destination the saved schedule's copy is in, so the layout that copy has is kept:
+    /// adding or removing a source must not move it. A new schedule or a new destination starts a fresh copy, and its
+    /// layout follows the sources again (review 2026-10-30).
+    /// </summary>
+    private bool KeepsLayout => _editing is { } editing && _schedules.Any(s => s.Id == editing.Id)
+        && string.Equals(editing.Destination, _destinationPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Paths added with "Add files…", so the form can describe a single file correctly before saving checks it.</summary>
+    private readonly HashSet<string> _pickedFiles = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Adds picked folders or files to the sources; one already in the list is not added twice.</summary>
+    private void AddSources(List<string> paths, bool files = false)
+    {
+        if (files)
+            _pickedFiles.UnionWith(paths);
+        foreach (var path in paths)
+            if (!_sourcePaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                _sourcePaths.Add(path);
+        RefreshFolders();
+    }
+
     private void RefreshFolders()
     {
-        _source.Text = _sourcePath.Length > 0 ? _sourcePath : L.Get("ScheduleNoSource");
-        _source.Style = _sourcePath.Length > 0 ? null : Muted;
+        _sourceList.Children.Clear();
+        if (_sourcePaths.Count == 0)
+            _sourceList.Children.Add(new TextBlock { Text = L.Get("ScheduleNoSource"), TextWrapping = TextWrapping.Wrap, Style = Muted });
+        foreach (var path in _sourcePaths)
+        {
+            var text = new TextBlock { Text = path, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            _sourceList.Children.Add(FolderRow(text, L.Get("ScheduleRemoveSource"), () =>
+            {
+                _sourcePaths.Remove(path);
+                RefreshFolders();
+                return Task.CompletedTask;
+            }));
+        }
+        // Where the sources land, and at once when a second source doesn't fit a single folder's schedule.
+        var intoDestination = KeepsLayout ? ScheduledSync.IntoDestination(_editing!) : _sourcePaths.Count == 1 && !_pickedFiles.Contains(_sourcePaths[0]);
+        _layout.Text = _sourcePaths.Count == 0 ? ""
+            : intoDestination && _sourcePaths.Count > 1 ? L.Get("ScheduleProblemSingleFolderLayout")
+            : intoDestination ? L.Get("ScheduleLayoutSingle")
+            : L.Format("ScheduleLayoutSeveral", Path.Combine(_destinationPath.Length > 0 ? _destinationPath : L.Get("ScheduleDestination"), CopyPlanner.ItemName(_sourcePaths[0])));
+        _layout.Visibility = _sourcePaths.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _layout.Style = Muted;
         _destination.Text = _destinationPath.Length > 0 ? _destinationPath : L.Get("ScheduleNoDestination");
         _destination.Style = _destinationPath.Length > 0 ? null : Muted;
     }
@@ -216,6 +274,21 @@ public sealed class SchedulesDialog
         }
     }
 
+
+    private async Task<List<string>> PickFilesAsync()
+    {
+        try
+        {
+            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(_window.AppWindow.Id);
+            picker.FileTypeFilter.Add("*");
+            return (await picker.PickMultipleFilesAsync()).Select(static file => file.Path).ToList();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+            ShowMessage(ex.Message);
+            return [];
+        }
+    }
 
     private void ShowMessage(string text)
     {
@@ -236,21 +309,28 @@ public sealed class SchedulesDialog
         {
             Id = _editing.Id,
             Name = _name.Text.Trim(),
-            Sources = _sourcePath.Length > 0 ? [_sourcePath] : [],
+            Sources = [.. _sourcePaths],
             Destination = _destinationPath,
+            // One name per line; blank lines and spaces around a name don't count.
+            ExcludedFolders = [.. _excluded.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)],
             Time = TimeOnly.FromTimeSpan(_time.Time),
             Days = [.. _days.Where(static d => d.Box.IsChecked == true).Select(static d => d.Day)],
             Enabled = _enabled.IsOn,
         };
-        if (ScheduledSync.Problem(schedule) is { } problem)
-        {
-            ShowMessage(L.Get("ScheduleProblem" + problem));
-            return;
-        }
-
+        var keepsLayout = KeepsLayout;
         var deferral = args.GetDeferral();
         try
         {
+            // Stored, so the layout stays when sources are added or removed later (see KeepsLayout).
+            var single = schedule.Sources.Count == 1 ? schedule.Sources[0] : null;
+            schedule.ContentsOnly = keepsLayout ? ScheduledSync.IntoDestination(_editing)
+                : single is not null && await Task.Run(() => Directory.Exists(single));
+            if (ScheduledSync.Problem(schedule) is { } problem)
+            {
+                ShowMessage(L.Get("ScheduleProblem" + problem));
+                return;
+            }
+
             var schedules = _schedules.Where(s => s.Id != schedule.Id).Append(schedule).OrderBy(static s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
             try
             {

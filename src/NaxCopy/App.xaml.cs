@@ -516,8 +516,8 @@ public partial class App : Application
         var schedule = schedules.FirstOrDefault(s => s.Id == id);
         if (schedule is not null && schedule.Enabled && ScheduledSync.Problem(schedule) is { } problem)
         {
-            // A schedule that can't run as it is (two folders saved by an older build, for example) says so instead of
-            // stopping without a trace (review 2026-10-30).
+            // A schedule that can't run as it is (two sources of the same name in a file edited by hand, for example)
+            // says so instead of stopping without a trace (review 2026-10-30).
             MessageBox(0, $"{schedule.Name}: {LocalizationService.Get("ScheduleProblem" + problem)}", "Nax-Copy", 0x30 /* MB_ICONWARNING */);
             Exit();
             return;

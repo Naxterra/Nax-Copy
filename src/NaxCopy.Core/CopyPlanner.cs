@@ -18,6 +18,9 @@ public sealed class CopyPlan
     public required CopyMode Mode { get; init; }
     public required string Destination { get; init; }
 
+    /// <summary>The request's <see cref="CopyRequest.ExcludedFolderNames"/>, kept so that a folder read again on retry skips them too.</summary>
+    public IReadOnlyList<string> ExcludedFolderNames { get; init; } = [];
+
     /// <summary>Directories to create, parents before children.</summary>
     public List<PlannedDirectory> Directories { get; } = [];
     public List<PlannedFile> Files { get; } = [];
@@ -54,7 +57,7 @@ public sealed class CopyPlan
     {
         var failureList = failures.ToList();
         var failed = new HashSet<string>(failureList.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
-        var retry = new CopyPlan { Mode = original.Mode, Destination = original.Destination };
+        var retry = new CopyPlan { Mode = original.Mode, Destination = original.Destination, ExcludedFolderNames = original.ExcludedFolderNames };
         retry.Directories.AddRange(original.Directories);
         retry.Files.AddRange(original.Files.Where(f => failed.Contains(f.Source)));
         var planned = new HashSet<string>(original.Files.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
@@ -92,8 +95,11 @@ public static class CopyPlanner
     {
         if (PathNames.IsDriveRelative(request.Destination))
             throw new ArgumentException($"\"{request.Destination}\" is not a full path.", nameof(request));
+        // A move with skipped folders would leave every source folder that holds one behind, half moved.
+        if (request.Mode != CopyMode.Copy && request.ExcludedFolderNames.Count > 0)
+            throw new ArgumentException("Folders can only be left out of a copy.", nameof(request));
         var destination = Normalize(request.Destination);
-        var plan = new CopyPlan { Mode = request.Mode, Destination = destination };
+        var plan = new CopyPlan { Mode = request.Mode, Destination = destination, ExcludedFolderNames = request.ExcludedFolderNames };
         var destinationAncestor = ExistingAncestor(destination);
         // What the destination really is, with SUBST letters, junctions and mount points resolved: P:\ for a SUBST of
         // C:\data must count as C:\data, or a move "between drives" copies a file onto itself and then deletes it.
@@ -123,9 +129,7 @@ public static class CopyPlanner
                 continue;
             }
 
-            var name = Path.GetFileName(source);
-            if (string.IsNullOrEmpty(name))
-                name = source.TrimEnd('\\', ':'); // a drive root such as E:\ becomes a folder named E
+            var name = ItemName(source);
             // A folder's contents straight into the destination, or the folder itself under its own name.
             var contentsOnly = request.ContentsOnly && isDirectory;
             var target = contentsOnly ? destination : Path.Combine(destination, name);
@@ -184,7 +188,12 @@ public static class CopyPlanner
     internal static void AddFolder(CopyPlan plan, string source, string target)
     {
         var rename = plan.Mode == CopyMode.Move && VolumeProbe.SameVolume(source, ExistingAncestor(plan.Destination));
+        var firstDirectory = plan.Directories.Count;
         Walk(plan, new DirectoryInfo(source), target, rename, CancellationToken.None);
+        // Only a contents-only copy's root has the destination itself as its target. Read again on retry, it must
+        // still keep the destination's own attributes (review 2026-10-30).
+        if (plan.Directories.Count > firstDirectory && string.Equals(target, plan.Destination, StringComparison.OrdinalIgnoreCase))
+            plan.Directories[firstDirectory] = plan.Directories[firstDirectory] with { KeepTarget = true };
     }
 
     private static void Walk(CopyPlan plan, DirectoryInfo root, string rootTarget, bool rename, CancellationToken cancellationToken)
@@ -233,6 +242,10 @@ public static class CopyPlanner
                     continue;
                 }
 
+                // Left out on purpose, with everything in it: not a failure, also when it is a link (review 2026-10-30).
+                if (IsExcluded(plan.ExcludedFolderNames, entry.Name))
+                    continue;
+
                 if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && new DirectoryInfo(entry.Path).LinkTarget is { } linkTarget)
                 {
                     // Junctions and directory symlinks are not followed (loops, content outside the selection). Cloud
@@ -267,6 +280,22 @@ public static class CopyPlanner
             return "?";
         }
     }
+
+    /// <summary>The name an item gets in the destination: its own name, or E for a drive root such as E:\.</summary>
+    public static string ItemName(string source)
+    {
+        var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(source));
+        if (!string.IsNullOrEmpty(name))
+            return name;
+        // A root has no file name: E:\ becomes E, and a share root \\server\share becomes share (its full path would
+        // have made Path.Combine target the source itself, review 2026-10-30).
+        var trimmed = source.TrimEnd('\\', '/');
+        return trimmed[(trimmed.LastIndexOfAny(['\\', '/']) + 1)..].TrimEnd(':');
+    }
+
+    /// <summary>Whether a folder name matches one of the left-out names, ignoring case, with * and ? as wildcards.</summary>
+    public static bool IsExcluded(IReadOnlyList<string> excludedNames, string folderName) =>
+        excludedNames.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, folderName, ignoreCase: true));
 
     private static string Normalize(string path)
     {

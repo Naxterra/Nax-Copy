@@ -99,6 +99,8 @@
   <data name="Resume" xml:space="preserve"><value>Resume</value></data>
   <data name="RetryButton.Content" xml:space="preserve"><value>Retry failed</value></data>
   <data name="RetryPrefix" xml:space="preserve"><value>Retry: </value></data>
+  <data name="ScheduleAddFiles" xml:space="preserve"><value>Add files…</value></data>
+  <data name="ScheduleAddFolder" xml:space="preserve"><value>Add folder…</value></data>
   <data name="ScheduleBack" xml:space="preserve"><value>Back</value></data>
   <data name="ScheduleChooseFolder" xml:space="preserve"><value>Choose…</value></data>
   <data name="ScheduleDaily" xml:space="preserve"><value>Every day at {0}</value></data>
@@ -108,30 +110,38 @@
   <data name="ScheduleDestination" xml:space="preserve"><value>Destination folder</value></data>
   <data name="ScheduleEdit" xml:space="preserve"><value>Edit</value></data>
   <data name="ScheduleEnabled" xml:space="preserve"><value>Active</value></data>
-  <data name="ScheduleHint" xml:space="preserve"><value>The destination folder becomes the copy of the folder: each run copies its new and changed files and subfolders straight into it. A file of the same name that is already in the destination is replaced when it differs, so choose an empty folder or one that already holds a copy of this folder. Nothing at the destination is deleted, so a file deleted by mistake in the folder stays in the copy. Windows starts the run even when Nax-Copy is closed, and a run missed while the PC was off follows at the next sign-in. The window opens only if something fails. For several folders, create one schedule each.</value></data>
+  <data name="ScheduleExcluded" xml:space="preserve"><value>Folders to leave out (one name per line, * and ? as wildcards)</value></data>
+  <data name="ScheduleExcludedSummary" xml:space="preserve"><value>Left out: {0}</value></data>
+  <data name="ScheduleHint" xml:space="preserve"><value>Each run copies the new and changed files into the destination folder. A file of the same name that is already in the destination is replaced when it differs, so choose an empty folder or one that already holds a copy. A left-out folder is skipped with everything in it, wherever it is below the chosen folders, and what an earlier run already copied of it stays in the destination. Nothing at the destination is deleted, so a file deleted by mistake in a source stays in the copy. Windows starts the run even when Nax-Copy is closed, and a run missed while the PC was off follows at the next sign-in. The window opens only if something fails.</value></data>
+  <data name="ScheduleLayoutSeveral" xml:space="preserve"><value>Each folder and file goes into the destination folder under its own name, for example to {0}.</value></data>
+  <data name="ScheduleLayoutSingle" xml:space="preserve"><value>A single folder's files and subfolders go straight into the destination folder.</value></data>
   <data name="ScheduleName" xml:space="preserve"><value>Name</value></data>
   <data name="ScheduleNew" xml:space="preserve"><value>New schedule</value></data>
   <data name="ScheduleNoDestination" xml:space="preserve"><value>No destination chosen yet.</value></data>
-  <data name="ScheduleNoSource" xml:space="preserve"><value>No folder chosen yet.</value></data>
+  <data name="ScheduleNoSource" xml:space="preserve"><value>Nothing chosen yet.</value></data>
   <data name="ScheduleOff" xml:space="preserve"><value>switched off</value></data>
   <data name="ScheduleOnDays" xml:space="preserve"><value>{0} at {1}</value></data>
-  <data name="ScheduleProblemDestinationInsideSource" xml:space="preserve"><value>The destination can't be inside the folder to copy, because every run would copy the copy again.</value></data>
-  <data name="ScheduleProblemMoreThanOneSource" xml:space="preserve"><value>A schedule copies one folder. Please create one schedule for each further folder.</value></data>
+  <data name="ScheduleProblemDestinationInsideSource" xml:space="preserve"><value>The destination can't be inside a folder to copy, because every run would copy the copy again.</value></data>
+  <data name="ScheduleProblemInvalidExcludedFolder" xml:space="preserve"><value>A folder to leave out must be a plain folder name such as $Temp, without \ or : and not made of wildcards only.</value></data>
   <data name="ScheduleProblemNoDays" xml:space="preserve"><value>Please choose at least one day.</value></data>
   <data name="ScheduleProblemNoDestination" xml:space="preserve"><value>Please choose a destination folder.</value></data>
   <data name="ScheduleProblemNoName" xml:space="preserve"><value>Please give the schedule a name.</value></data>
-  <data name="ScheduleProblemNoSources" xml:space="preserve"><value>Please choose the folder to copy.</value></data>
-  <data name="ScheduleProblemSourceInsideDestination" xml:space="preserve"><value>The folder to copy can't be inside the destination, because it would be copied onto itself.</value></data>
-  <data name="ScheduleProblemSourceNotFullPath" xml:space="preserve"><value>The folder to copy needs a full path.</value></data>
+  <data name="ScheduleProblemNoSources" xml:space="preserve"><value>Please add at least one folder or file to copy.</value></data>
+  <data name="ScheduleProblemSameName" xml:space="preserve"><value>Two of the folders and files have the same name, so they would land in the same place in the destination. Please create a separate schedule for one of them.</value></data>
+  <data name="ScheduleProblemSingleFolderLayout" xml:space="preserve"><value>This schedule copies the contents of one folder straight into the destination. A further folder or file would change where everything lands and overwrite parts of the existing copy. Please create a separate schedule for it, or choose a new, empty destination folder.</value></data>
+  <data name="ScheduleProblemSourceInsideDestination" xml:space="preserve"><value>A folder or file to copy can't be inside the destination, because it would be copied onto itself.</value></data>
+  <data name="ScheduleProblemSourceInsideSource" xml:space="preserve"><value>An item is in the list twice or lies inside another chosen folder, so it would be copied twice. Please remove it.</value></data>
+  <data name="ScheduleProblemSourceNotFullPath" xml:space="preserve"><value>Every folder and file to copy needs a full path.</value></data>
   <data name="ScheduleRegisterFailed" xml:space="preserve"><value>The schedule was saved, but Windows didn't accept the task: {0}</value></data>
+  <data name="ScheduleRemoveSource" xml:space="preserve"><value>Remove</value></data>
   <data name="ScheduleRunNow" xml:space="preserve"><value>Run now</value></data>
   <data name="ScheduleSave" xml:space="preserve"><value>Save</value></data>
   <data name="ScheduleSaveFailed" xml:space="preserve"><value>The schedules could not be saved: {0}</value></data>
-  <data name="ScheduleSource" xml:space="preserve"><value>Folder to copy</value></data>
+  <data name="ScheduleSource" xml:space="preserve"><value>Folders and files to copy</value></data>
   <data name="ScheduleSummary" xml:space="preserve"><value>{0} to {1}</value></data>
   <data name="ScheduleTime" xml:space="preserve"><value>Time</value></data>
   <data name="SchedulesButton.Content" xml:space="preserve"><value>Schedules</value></data>
-  <data name="SchedulesEmpty" xml:space="preserve"><value>There are no schedules yet. A schedule keeps a copy of a folder up to date in a destination folder, for example on a cloud drive, at a set time.</value></data>
+  <data name="SchedulesEmpty" xml:space="preserve"><value>There are no schedules yet. A schedule keeps a copy of folders and files up to date in a destination folder, for example on a cloud drive, at a set time.</value></data>
   <data name="SchedulesTitle" xml:space="preserve"><value>Scheduled syncs</value></data>
   <data name="SchedulesUnreadable" xml:space="preserve"><value>The schedules in {0} could not be read. They were left as they are, and nothing can be saved until the file can be read again.</value></data>
   <data name="SettingsButton.Content" xml:space="preserve"><value>Settings</value></data>

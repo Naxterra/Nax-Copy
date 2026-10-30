@@ -7,9 +7,9 @@ using System.Xml.Linq;
 namespace NaxCopy.Core;
 
 /// <summary>
-/// A scheduled one-way sync: the source folder's contents are copied into the destination folder at the given time on
-/// the given days, so the destination becomes the copy of the source. <see cref="Sources"/> holds exactly one folder
-/// (a list, so that schedules saved before 2026-10-30 still load).
+/// A scheduled one-way sync: the sources are copied into the destination folder at the given time on the given days.
+/// A single source folder's contents go straight into the destination, which becomes the copy of that folder. With
+/// several sources (folders and files), each goes into the destination under its own name.
 /// Only new and changed files are copied (<see cref="ConflictPolicy.OverwriteIfChanged"/>), and nothing at the
 /// destination is ever deleted, so a file deleted by mistake in a source survives in the copy. (A file changed or
 /// damaged in a source is copied over the destination's copy at the next run, as any change is.)
@@ -18,14 +18,25 @@ public sealed class SyncSchedule
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
-    public List<string> Sources { get; set; } = [];
+    // The lists treat null as empty: a hand-edited "Sources": null made the checks throw (review 2026-10-30).
+    public List<string> Sources { get; set => field = value ?? []; } = [];
     public string Destination { get; set; } = "";
+
+    /// <summary>
+    /// Whether the single source folder's contents go straight into the destination (see <see cref="ScheduledSync.IntoDestination"/>).
+    /// Decided when the schedule is created or gets a new destination, and kept afterwards, so that adding or removing
+    /// a source never moves where the existing copy lands. Null in schedules saved before it was stored.
+    /// </summary>
+    public bool? ContentsOnly { get; set; }
+
+    /// <summary>Folder names (with * and ? as wildcards) left out at any depth below the source folders, such as $Temp.</summary>
+    public List<string> ExcludedFolders { get; set => field = value ?? []; } = [];
     public TimeOnly Time { get; set; } = new(20, 0);
-    public List<DayOfWeek> Days { get; set; } = [.. Enum.GetValues<DayOfWeek>()];
+    public List<DayOfWeek> Days { get; set => field = value ?? []; } = [.. Enum.GetValues<DayOfWeek>()];
     public bool Enabled { get; set; } = true;
 }
 
-public enum ScheduleProblem { NoName, NoSources, SourceNotFullPath, NoDestination, DestinationInsideSource, SourceInsideDestination, NoDays, MoreThanOneSource }
+public enum ScheduleProblem { NoName, NoSources, SourceNotFullPath, NoDestination, DestinationInsideSource, SourceInsideDestination, NoDays, SourceInsideSource, SameName, InvalidExcludedFolder, SingleFolderLayout }
 
 /// <summary>The schedules of this user, in %LOCALAPPDATA%\NaxCopy\schedules.json.</summary>
 public static class ScheduleStore
@@ -106,18 +117,43 @@ public static class ScheduledSync
             return ScheduleProblem.SourceInsideDestination;
         if (schedule.Days.Count == 0)
             return ScheduleProblem.NoDays;
-        // One source per schedule: its contents go straight into the destination, so a second source's contents would
-        // mix with them and overwrite files of the same name (review 2026-10-30). Several folders take several schedules.
-        if (schedule.Sources.Count > 1)
-            return ScheduleProblem.MoreThanOneSource;
+        // A schedule that copies one folder's contents straight into the destination can't take a second source: the
+        // existing copy would move into a subfolder and the new source would land on top of the old copy's subfolders.
+        if (IntoDestination(schedule) && schedule.Sources.Count > 1)
+            return ScheduleProblem.SingleFolderLayout;
+        // A source chosen twice, or inside another chosen folder, would be copied twice, once of them to a second place.
+        for (var i = 0; i < schedule.Sources.Count; i++)
+            for (var j = 0; j < schedule.Sources.Count; j++)
+                if (i != j && CopyPlanner.IsSameOrInside(schedule.Sources[i], schedule.Sources[j]))
+                    return ScheduleProblem.SourceInsideSource;
+        // Several sources go into the destination under their names, so two of the same name would land in one place
+        // and the second would overwrite the first's files.
+        if (schedule.Sources.Count > 1 && schedule.Sources.Select(CopyPlanner.ItemName).Distinct(StringComparer.OrdinalIgnoreCase).Count() < schedule.Sources.Count)
+            return ScheduleProblem.SameName;
+        if (!schedule.ExcludedFolders.All(IsValidFolderPattern))
+            return ScheduleProblem.InvalidExcludedFolder;
         return null;
     }
 
+    /// <summary>A folder name, optionally with * and ? as wildcards; no path, and nothing that matches every folder by accident.</summary>
+    public static bool IsValidFolderPattern(string pattern) =>
+        pattern.Length > 0 && pattern == pattern.Trim() && pattern.Any(static c => c is not ('*' or '?' or '.'))
+        && pattern.All(static c => c is '*' or '?' || !Path.GetInvalidFileNameChars().Contains(c));
+
     /// <summary>
-    /// The destination becomes the copy of the source folder: its files and subfolders go straight into it, not into a
-    /// subfolder with the source's name (the owner's request of 2026-10-30, as robocopy does it).
+    /// A single folder becomes the destination's copy: its files and subfolders go straight into it, not into a
+    /// subfolder with the folder's name (the owner's request of 2026-10-30, as robocopy does it). Several sources each
+    /// go in under their own name (the owner's choice of 2026-10-30). A schedule saved before the layout was stored
+    /// keeps the layout it ran with: contents only for one source, as since 2026-10-30, and under their names for two,
+    /// as the first build ran them.
     /// </summary>
-    public static CopyRequest Request(SyncSchedule schedule) => new([.. schedule.Sources], schedule.Destination, CopyMode.Copy) { ContentsOnly = true };
+    public static bool IntoDestination(SyncSchedule schedule) => schedule.ContentsOnly ?? schedule.Sources.Count == 1;
+
+    public static CopyRequest Request(SyncSchedule schedule) => new([.. schedule.Sources], schedule.Destination, CopyMode.Copy)
+    {
+        ContentsOnly = IntoDestination(schedule),
+        ExcludedFolderNames = [.. schedule.ExcludedFolders],
+    };
 
     /// <summary>Only new and changed files, never a question: nobody is there to answer it.</summary>
     public static CopyOptions CreateOptions(AppSettings settings) => new() { Conflict = ConflictPolicy.OverwriteIfChanged, Verify = settings.Verify };

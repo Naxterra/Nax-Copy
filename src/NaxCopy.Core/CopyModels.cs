@@ -36,6 +36,12 @@ public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destinati
     /// source's name, so the destination becomes the copy of the folder (as robocopy does). Used by scheduled syncs.
     /// </summary>
     public bool ContentsOnly { get; init; }
+
+    /// <summary>
+    /// Copy only: folder names (with * and ? as wildcards) that are skipped with everything in them, at any depth below
+    /// a source folder. A selected source itself is never skipped. Used by scheduled syncs.
+    /// </summary>
+    public IReadOnlyList<string> ExcludedFolderNames { get; init; } = [];
 }
 
 public sealed class CopyOptions
