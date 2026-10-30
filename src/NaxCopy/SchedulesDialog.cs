@@ -90,6 +90,13 @@ public sealed class SchedulesDialog
         buttons.Children.Add(MakeButton(L.Get("ScheduleEdit"), () => ShowForm(schedule)));
         buttons.Children.Add(MakeButton(L.Get("ScheduleRunNow"), () =>
         {
+            // The same check as before saving: a schedule saved by an older build (two folders, for example) is not
+            // run as it is, because its folders' contents would mix in the destination (review 2026-10-30).
+            if (ScheduledSync.Problem(schedule) is { } problem)
+            {
+                ShowList(L.Get("ScheduleProblem" + problem));
+                return;
+            }
             App.RunScheduleNow(schedule);
             _dialog.Hide(); // the card in the window shows the run
         }));

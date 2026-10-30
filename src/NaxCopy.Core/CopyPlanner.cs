@@ -2,7 +2,12 @@ using System.IO.Enumeration;
 
 namespace NaxCopy.Core;
 
-public sealed record PlannedDirectory(string Source, string Target, FileAttributes Attributes, DateTime CreationUtc, DateTime LastWriteUtc);
+/// <param name="KeepTarget">
+/// The target is a folder the user chose (the destination of a <see cref="CopyRequest.ContentsOnly"/> copy): it is
+/// created if needed, but it never takes over the source folder's attributes or times. A drive root as the source
+/// would otherwise make the destination hidden and system (review 2026-10-30).
+/// </param>
+public sealed record PlannedDirectory(string Source, string Target, FileAttributes Attributes, DateTime CreationUtc, DateTime LastWriteUtc, bool KeepTarget = false);
 
 /// <param name="Rename">Same-volume move: the item is renamed with MoveFileEx instead of copied. Also used for whole top-level folders.</param>
 /// <param name="CreationUtc">Restored on the copy of a move, as Windows' own move between drives does (a copy gets a new one).</param>
@@ -166,7 +171,10 @@ public static class CopyPlanner
                 continue;
             }
 
+            var firstDirectory = plan.Directories.Count;
             Walk(plan, info, target, rename, cancellationToken);
+            if (contentsOnly && plan.Directories.Count > firstDirectory)
+                plan.Directories[firstDirectory] = plan.Directories[firstDirectory] with { KeepTarget = true }; // the walk's root is the destination itself
         }
 
         return plan;

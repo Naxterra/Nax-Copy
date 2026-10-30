@@ -108,7 +108,7 @@
   <data name="ScheduleDestination" xml:space="preserve"><value>Destination folder</value></data>
   <data name="ScheduleEdit" xml:space="preserve"><value>Edit</value></data>
   <data name="ScheduleEnabled" xml:space="preserve"><value>Active</value></data>
-  <data name="ScheduleHint" xml:space="preserve"><value>The destination folder becomes the copy of the folder: each run copies its new and changed files and subfolders straight into it. Nothing at the destination is deleted, so a file deleted by mistake in the folder stays in the copy. Windows starts the run even when Nax-Copy is closed, and a run missed while the PC was off follows at the next sign-in. The window opens only if something fails. For several folders, create one schedule each.</value></data>
+  <data name="ScheduleHint" xml:space="preserve"><value>The destination folder becomes the copy of the folder: each run copies its new and changed files and subfolders straight into it. A file of the same name that is already in the destination is replaced when it differs, so choose an empty folder or one that already holds a copy of this folder. Nothing at the destination is deleted, so a file deleted by mistake in the folder stays in the copy. Windows starts the run even when Nax-Copy is closed, and a run missed while the PC was off follows at the next sign-in. The window opens only if something fails. For several folders, create one schedule each.</value></data>
   <data name="ScheduleName" xml:space="preserve"><value>Name</value></data>
   <data name="ScheduleNew" xml:space="preserve"><value>New schedule</value></data>
   <data name="ScheduleNoDestination" xml:space="preserve"><value>No destination chosen yet.</value></data>

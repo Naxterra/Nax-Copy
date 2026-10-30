@@ -775,8 +775,12 @@ try
     // 2026-10-30: the destination is the copy of one folder, so a second folder's contents would mix with it
     Check(ScheduledSync.Problem(new SyncSchedule { Name = "x", Sources = [Path.Combine(root, "a", "Docs"), Path.Combine(root, "b", "Photos")], Destination = syncTarget }) == ScheduleProblem.MoreThanOneSource,
         "schedule: a second folder is refused, because its contents would mix with the first one's in the destination");
+    File.SetAttributes(syncSource, FileAttributes.Directory | FileAttributes.Hidden); // like a drive root, which is hidden and system
     result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();
     var firstSync = result.FilesCopied;
+    var targetHidden = (File.GetAttributes(syncTarget) & FileAttributes.Hidden) != 0;
+    File.SetAttributes(syncSource, FileAttributes.Directory);
+    Check(!targetHidden, "schedule: the destination folder keeps its own attributes and doesn't become hidden like its source");
     File.Delete(Path.Combine(syncSource, "a.txt")); // deleted in the source after the first run
     File.WriteAllText(Path.Combine(syncSource, "sub", "b.txt"), "b, edited and longer");
     result = await new CopyJob(ScheduledSync.Request(syncSchedule), ScheduledSync.CreateOptions(new AppSettings())).RunAsync();

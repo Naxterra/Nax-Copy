@@ -514,9 +514,17 @@ public partial class App : Application
             return;
         }
         var schedule = schedules.FirstOrDefault(s => s.Id == id);
-        if (schedule is null || !schedule.Enabled || ScheduledSync.Problem(schedule) is not null)
+        if (schedule is not null && schedule.Enabled && ScheduledSync.Problem(schedule) is { } problem)
         {
-            WriteCrashLog(new InvalidOperationException($"Scheduled sync {id} not run: {(schedule is null ? "unknown" : schedule.Enabled ? "incomplete" : "switched off")}."));
+            // A schedule that can't run as it is (two folders saved by an older build, for example) says so instead of
+            // stopping without a trace (review 2026-10-30).
+            MessageBox(0, $"{schedule.Name}: {LocalizationService.Get("ScheduleProblem" + problem)}", "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+            Exit();
+            return;
+        }
+        if (schedule is null || !schedule.Enabled)
+        {
+            WriteCrashLog(new InvalidOperationException($"Scheduled sync {id} not run: {(schedule is null ? "unknown" : "switched off")}."));
             Exit();
             return;
         }

@@ -1053,6 +1053,8 @@ public sealed unsafe partial class CopyJob
         for (var i = plan.Directories.Count - 1; i >= 0; i--)
         {
             var directory = plan.Directories[i];
+            if (directory.KeepTarget)
+                continue; // the user's own destination folder keeps its attributes and times
             try
             {
                 if (Options.PreserveDirectoryTimestamps)
