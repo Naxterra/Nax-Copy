@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.16 (2026-10-31)
+
+The license changed to the Nax Source-Available License 1.0. You may still install and use the app. Modifying, redistributing or selling it needs written permission.
+
 ## 0.1.15 (2026-10-30)
 
 New:

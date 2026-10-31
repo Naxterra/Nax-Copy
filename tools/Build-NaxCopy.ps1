@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.1.15',
+    [string]$Version = '0.1.16',
     [switch]$SkipTests,
     # A folder on another fixed NTFS drive for the cross-drive tests. Without it, the first such drive is used, and the
     # build fails when there is none: a release must not skip the moves between drives.
@@ -74,7 +74,13 @@ try {
 
     & (Join-Path $PSScriptRoot 'Build-ShellExt.ps1') -Name handler -OutputName NaxCopyShell -Version $fileVersion | Out-Null
     Copy-Item (Join-Path $workspaceRoot 'shellext\handler\bin\NaxCopyShell.dll') $publishDirectory
-    foreach ($required in 'Nax-Copy.exe', 'nxcopy.exe', 'NaxCopyShell.dll') {
+    # The license and the third-party notices travel with every package: the MSI harvests this folder and the portable zip is made from it.
+    foreach ($legal in 'LICENSE', 'THIRD-PARTY-NOTICES.txt') {
+        $legalSource = Join-Path $workspaceRoot $legal
+        if (-not (Test-Path -LiteralPath $legalSource)) { throw "$legal is missing in the repository root." }
+        Copy-Item -LiteralPath $legalSource -Destination $publishDirectory
+    }
+    foreach ($required in 'Nax-Copy.exe', 'nxcopy.exe', 'NaxCopyShell.dll', 'LICENSE', 'THIRD-PARTY-NOTICES.txt') {
         if (-not (Test-Path (Join-Path $publishDirectory $required))) { throw "$required missing in $publishDirectory" }
     }
     # Guard against the CLI publish overwriting the app (case-insensitive names): Nax-Copy.exe must be the WinUI app.

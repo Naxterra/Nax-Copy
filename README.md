@@ -131,3 +131,7 @@ Pitfalls:
 - Explorer reads CopyHookHandlers once, when it starts. After the first install of the hook, the takeover starts only after Explorer has been restarted.
 - To test the copy hook outside Explorer, use the development DLL and set `HKCU\Software\NaxCopy\DeleteHookTestProcess` to the test exe's file name. The shell's "permanently delete?" dialog can't be pressed through UI Automation (its buttons are plain panes), so use FOF_NOCONFIRMATION with the progress window instead. The "too big for the Recycle Bin" question has real buttons.
 - Don't test the Explorer takeover with simulated keystrokes while someone uses the PC. When the Explorer window doesn't get the foreground, Ctrl+V lands in whatever app is active. Use the shell API (`InvokeVerb('paste')`) in a process that stays alive long enough for the DLL's background thread.
+
+## License
+
+This software is under the Nax Source-Available License 1.0. You may install and use the official release builds, privately and at work, and you may read the source code. Modifying the software, redistributing it and selling it need the written permission of the owner. See [LICENSE](LICENSE).
