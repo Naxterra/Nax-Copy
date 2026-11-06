@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.17 (2026-11-06)
+
+- Schedule validation rejects null sources, null exclusions, invalid paths and invalid weekdays without crashing. A null schedules document or a null schedule entry is reported as unreadable.
+- Schedule overlap checks normalize separators and dot segments before comparing source and destination paths.
+- Elevated job files retain the selected folder layout and exclusions. Malformed jobs are rejected, and older job files remain compatible.
+- History entries wait up to 15 seconds for a temporarily locked file before giving up, reducing lost entries when several processes write or the file is busy.
+
 ## 0.1.16 (2026-10-31)
 
 The license changed to the Nax Source-Available License 1.0. You may still install and use the app. Modifying, redistributing or selling it needs written permission.

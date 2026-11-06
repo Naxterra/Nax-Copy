@@ -66,7 +66,8 @@ public static class JobHistory
         {
             if (_stopped)
                 return;
-            for (var attempt = 0; ; attempt++)
+            var waiting = System.Diagnostics.Stopwatch.StartNew();
+            for (;;)
             {
                 FileStream stream;
                 try
@@ -75,9 +76,11 @@ public static class JobHistory
                     // Read sharing for the history list; delete sharing so that Trim can rename its file over this one.
                     stream = new FileStream(FilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
                 }
-                catch (IOException) when (attempt < 40)
+                catch (IOException) when (waiting.Elapsed < TimeSpan.FromSeconds(15))
                 {
-                    Thread.Sleep(50); // the other instance is writing
+                    // A busy writer or scanner can hold the file beyond the old two-second budget. Keep the
+                    // entry pending for a bounded interval instead of silently dropping it under brief contention.
+                    Thread.Sleep(50);
                     continue;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

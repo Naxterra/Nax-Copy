@@ -98,6 +98,10 @@ if (otherRoot is not null)
 
 try
 {
+    await RegressionTests.RunAsync(root, Check);
+    if (args.Contains("--regressions-only"))
+        return failures == 0 ? 0 : 1;
+
     // Copy a tree
     var src = BuildTree(root);
     var dst = Path.Combine(root, "dst");

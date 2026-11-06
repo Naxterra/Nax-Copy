@@ -57,7 +57,10 @@ public static class ScheduleStore
         {
             try
             {
-                return File.Exists(FilePath) ? JsonSerializer.Deserialize<List<SyncSchedule>>(File.ReadAllText(FilePath), Json) ?? [] : [];
+                if (!File.Exists(FilePath))
+                    return [];
+                var schedules = JsonSerializer.Deserialize<List<SyncSchedule>>(File.ReadAllText(FilePath), Json);
+                return schedules is not null && schedules.All(static schedule => schedule is not null) ? schedules : null;
             }
             catch (IOException) when (attempt < 4)
             {
@@ -106,29 +109,31 @@ public static class ScheduledSync
             return ScheduleProblem.NoName;
         if (schedule.Sources.Count == 0)
             return ScheduleProblem.NoSources;
-        if (!schedule.Sources.All(Path.IsPathFullyQualified))
+        var sources = schedule.Sources.Select(NormalizePath).ToList();
+        if (sources.Any(static source => source is null))
             return ScheduleProblem.SourceNotFullPath;
-        if (string.IsNullOrWhiteSpace(schedule.Destination) || !Path.IsPathFullyQualified(schedule.Destination))
+        var destination = NormalizePath(schedule.Destination);
+        if (destination is null)
             return ScheduleProblem.NoDestination;
         // A copy into its own source would grow with every run; one whose source is inside the copy would copy the copy.
-        if (schedule.Sources.Any(source => CopyPlanner.IsSameOrInside(schedule.Destination, source)))
+        if (sources.Any(source => CopyPlanner.IsSameOrInside(destination, source!)))
             return ScheduleProblem.DestinationInsideSource;
-        if (schedule.Sources.Any(source => CopyPlanner.IsSameOrInside(source, schedule.Destination)))
+        if (sources.Any(source => CopyPlanner.IsSameOrInside(source!, destination)))
             return ScheduleProblem.SourceInsideDestination;
-        if (schedule.Days.Count == 0)
+        if (schedule.Days.Count == 0 || schedule.Days.Any(static day => !Enum.IsDefined(day)))
             return ScheduleProblem.NoDays;
         // A schedule that copies one folder's contents straight into the destination can't take a second source: the
         // existing copy would move into a subfolder and the new source would land on top of the old copy's subfolders.
         if (IntoDestination(schedule) && schedule.Sources.Count > 1)
             return ScheduleProblem.SingleFolderLayout;
         // A source chosen twice, or inside another chosen folder, would be copied twice, once of them to a second place.
-        for (var i = 0; i < schedule.Sources.Count; i++)
-            for (var j = 0; j < schedule.Sources.Count; j++)
-                if (i != j && CopyPlanner.IsSameOrInside(schedule.Sources[i], schedule.Sources[j]))
+        for (var i = 0; i < sources.Count; i++)
+            for (var j = 0; j < sources.Count; j++)
+                if (i != j && CopyPlanner.IsSameOrInside(sources[i]!, sources[j]!))
                     return ScheduleProblem.SourceInsideSource;
         // Several sources go into the destination under their names, so two of the same name would land in one place
         // and the second would overwrite the first's files.
-        if (schedule.Sources.Count > 1 && schedule.Sources.Select(CopyPlanner.ItemName).Distinct(StringComparer.OrdinalIgnoreCase).Count() < schedule.Sources.Count)
+        if (sources.Count > 1 && sources.Select(static source => CopyPlanner.ItemName(source!)).Distinct(StringComparer.OrdinalIgnoreCase).Count() < sources.Count)
             return ScheduleProblem.SameName;
         if (!schedule.ExcludedFolders.All(IsValidFolderPattern))
             return ScheduleProblem.InvalidExcludedFolder;
@@ -136,9 +141,24 @@ public static class ScheduledSync
     }
 
     /// <summary>A folder name, optionally with * and ? as wildcards; no path, and nothing that matches every folder by accident.</summary>
-    public static bool IsValidFolderPattern(string pattern) =>
-        pattern.Length > 0 && pattern == pattern.Trim() && pattern.Any(static c => c is not ('*' or '?' or '.'))
+    public static bool IsValidFolderPattern(string? pattern) =>
+        !string.IsNullOrWhiteSpace(pattern) && pattern == pattern.Trim() && pattern.Any(static c => c is not ('*' or '?' or '.'))
         && pattern.All(static c => c is '*' or '?' || !Path.GetInvalidFileNameChars().Contains(c));
+
+    // Compare the paths Windows will use, so separators and dot segments cannot hide overlapping sources or targets.
+    private static string? NormalizePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            return null;
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// A single folder becomes the destination's copy: its files and subfolders go straight into it, not into a

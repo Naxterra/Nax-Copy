@@ -13,13 +13,15 @@ public static unsafe class ElevatedJob
 {
     public const string Switch = "--elevated";
 
-    private sealed record Payload(CopyMode Mode, string Destination, List<string> Sources, List<string>? RemoveIfEmpty = null);
+    private sealed record Payload(CopyMode Mode, string Destination, List<string> Sources, List<string>? RemoveIfEmpty = null,
+        bool ContentsOnly = false, List<string>? ExcludedFolderNames = null);
 
     /// <summary>Writes the job file and returns the arguments for the elevated process.</summary>
     public static IReadOnlyList<string> Prepare(CopyRequest request, string jobDirectory)
     {
         Directory.CreateDirectory(jobDirectory);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(request.Mode, request.Destination, [.. request.Sources], [.. request.RemoveIfEmpty]));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(request.Mode, request.Destination, [.. request.Sources], [.. request.RemoveIfEmpty],
+            request.ContentsOnly, [.. request.ExcludedFolderNames]));
         var file = Path.Combine(jobDirectory, $"{Guid.NewGuid():N}.json");
         File.WriteAllBytes(file, bytes);
         return [Switch, "--job", file, "--sha256", Convert.ToHexString(SHA256.HashData(bytes))];
@@ -85,16 +87,25 @@ public static unsafe class ElevatedJob
         try
         {
             var payload = JsonSerializer.Deserialize<Payload>(bytes);
-            var destinationValid = payload?.Mode == CopyMode.Delete
+            if (payload is null || !Enum.IsDefined(payload.Mode) || payload.Destination is null || payload.Sources is null)
+                return null;
+            var destinationValid = payload.Mode == CopyMode.Delete
                 ? payload.Destination.Length == 0 || Path.IsPathFullyQualified(payload.Destination)
-                : payload is not null && Path.IsPathFullyQualified(payload.Destination);
-            var removeIfEmpty = payload?.RemoveIfEmpty ?? [];
+                : Path.IsPathFullyQualified(payload.Destination);
+            var removeIfEmpty = payload.RemoveIfEmpty ?? [];
+            var excludedFolders = payload.ExcludedFolderNames ?? [];
             // A delete retry may consist only of folders to remove if empty (review 2026-10-28).
-            return payload is null || (payload.Sources.Count == 0 && !(payload.Mode == CopyMode.Delete && removeIfEmpty.Count > 0))
-                    || !destinationValid || !payload.Sources.All(Path.IsPathFullyQualified)
-                    || !removeIfEmpty.All(Path.IsPathFullyQualified) || (removeIfEmpty.Count > 0 && payload.Mode != CopyMode.Delete)
+            return (payload.Sources.Count == 0 && !(payload.Mode == CopyMode.Delete && removeIfEmpty.Count > 0))
+                    || !destinationValid || !payload.Sources.All(static path => path is not null && Path.IsPathFullyQualified(path))
+                    || !removeIfEmpty.All(static path => path is not null && Path.IsPathFullyQualified(path)) || (removeIfEmpty.Count > 0 && payload.Mode != CopyMode.Delete)
+                    || !excludedFolders.All(ScheduledSync.IsValidFolderPattern) || (excludedFolders.Count > 0 && payload.Mode != CopyMode.Copy)
                 ? null
-                : new CopyRequest(payload.Sources, payload.Destination, payload.Mode) { RemoveIfEmpty = removeIfEmpty };
+                : new CopyRequest(payload.Sources, payload.Destination, payload.Mode)
+                {
+                    RemoveIfEmpty = removeIfEmpty,
+                    ContentsOnly = payload.ContentsOnly,
+                    ExcludedFolderNames = excludedFolders,
+                };
         }
         catch (JsonException)
         {
