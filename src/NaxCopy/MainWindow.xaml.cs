@@ -67,6 +67,8 @@ public sealed partial class MainWindow : Window
 
     public void ShowAndActivate()
     {
+        if (_closed)
+            return;
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
             presenter.Restore();
         IsShown = true;
@@ -171,6 +173,7 @@ public sealed partial class MainWindow : Window
             if (_recorded.Add(job.Id))
             {
                 var entry = JobHistory.FromJob(job, FailureText.Of);
+                _historyWrites.RemoveAll(static task => task.IsCompletedSuccessfully);
                 _historyWrites.Add(Task.Run(() => JobHistory.Append(entry)));
             }
             _ = AutoCloseWhenDoneAsync();
@@ -274,10 +277,9 @@ public sealed partial class MainWindow : Window
 
         args.Cancel = true;
         App.SetCloseQuestionOpen(true); // no new hand-offs while the user decides
-        // A hidden window (a scheduled sync, or one started in the background) gets a close request from the installer:
-        // show it first, or the question would wait for a window that never loads (review 2026-10-30).
-        if (!IsShown)
-            ShowAndActivate();
+        // A hidden or minimized window (a scheduled sync, background start, or minimized taskbar window) may get a close
+        // request from the installer or taskbar: restore and show it first so the prompt is visible (review 2026-10-30).
+        ShowAndActivate();
         var confirmed = false;
         await App.DialogGate.WaitAsync();
         try
@@ -347,7 +349,7 @@ public sealed partial class MainWindow : Window
             // sources dropped them, and a retry of only such folders became an empty delete that "succeeded").
             App.Queue.Remove(job);
             _jobs.Remove(row);
-            App.Enqueue(job.Request, isRetry: job.IsRetry, confirmedInApp: true); // the user asked for it again on this card
+            App.Enqueue(job.Request, isRetry: job.IsRetry, confirmedInApp: true, forceElevation: true); // the user asked for it again on this card
             return;
         }
         if (job.Request.Mode == CopyMode.Delete)
@@ -358,6 +360,35 @@ public sealed partial class MainWindow : Window
                 App.Enqueue(retry, isRetry: true, confirmedInApp: true); // the user just asked for exactly these items
             return;
         }
+        if (!App.IsElevated && job.Result is { } result && result.Failures.Any(static f => f.ErrorCode == 5 && f.Kind is FailureKind.Error or FailureKind.SourceNotDeleted or FailureKind.SourceFolderLeft))
+        {
+            var retrySources = result.Failures.Any(static f => f.Kind == FailureKind.NoSpace)
+                ? []
+                : result.Failures.Where(static f => f.Source.Length > 0 && f.Kind != FailureKind.SourceFolderLeft && f.ErrorCode != 0)
+                    .Select(static f => f.Source).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (retrySources.Count == 0 && result.FilesCopied > 0)
+            {
+                var leftoverFolders = result.Failures
+                    .Where(static f => f.Kind == FailureKind.SourceFolderLeft && f.ErrorCode == 5 && f.Source.Length > 0 && Directory.Exists(f.Source))
+                    .Select(static f => f.Source)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (leftoverFolders.Count > 0)
+                {
+                    App.Enqueue(new CopyRequest([], "", CopyMode.Delete) { RemoveIfEmpty = leftoverFolders },
+                        isRetry: true, confirmedInApp: true, forceElevation: true);
+                    return;
+                }
+                _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions(), ConflictPrompt.AskAsync));
+                return;
+            }
+            var replaceable = job.Job.CreatedTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (job.Request.ReplaceableTargets.Count > 0)
+                replaceable.UnionWith(job.Request.ReplaceableTargets);
+            var elevatedRetry = job.Request with { RetrySources = retrySources, ReplaceableTargets = replaceable.ToArray() };
+            App.Enqueue(elevatedRetry, isRetry: true, confirmedInApp: true, forceElevation: true);
+            return;
+        }
         // Existing targets the first attempt didn't create go through the conflict question, not "replace all".
         _ = Task.Run(() => App.Queue.EnqueueRetry(job, App.Settings.CreateOptions(), ConflictPrompt.AskAsync));
     }
@@ -365,8 +396,11 @@ public sealed partial class MainWindow : Window
     private void OpenTarget_Click(object sender, RoutedEventArgs e)
     {
         var destination = Row(sender).Job.Request.Destination;
-        if (Directory.Exists(destination))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{destination}\"") { UseShellExecute = true });
+        if (!Directory.Exists(destination)) return;
+        var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+            { UseShellExecute = false };
+        start.ArgumentList.Add(destination);
+        using var process = Process.Start(start);
     }
 
     private void Remove_Click(object sender, RoutedEventArgs e)

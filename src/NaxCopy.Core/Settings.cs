@@ -59,7 +59,11 @@ public static class SettingsStore
     /// <summary>Per-user switch read by the Explorer handler on every paste and drop (HKCU\Software\NaxCopy\ExplorerIntegration).</summary>
     public static bool ExplorerIntegration
     {
-        get => Registry.CurrentUser.OpenSubKey(RegistryKey)?.GetValue("ExplorerIntegration") is not int value || value != 0;
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RegistryKey);
+            return key?.GetValue("ExplorerIntegration") is not int value || value != 0;
+        }
         set
         {
             using var key = Registry.CurrentUser.CreateSubKey(RegistryKey);
@@ -73,7 +77,11 @@ public static class SettingsStore
     /// </summary>
     public static bool DeleteIntegration
     {
-        get => Registry.CurrentUser.OpenSubKey(RegistryKey)?.GetValue("DeleteIntegration") is not int value || value != 0;
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RegistryKey);
+            return key?.GetValue("DeleteIntegration") is not int value || value != 0;
+        }
         set
         {
             using var key = Registry.CurrentUser.CreateSubKey(RegistryKey);
@@ -82,6 +90,12 @@ public static class SettingsStore
     }
 
     /// <summary>Whether the Explorer handler is registered at all (by the installer in HKLM, or for development in HKCU).</summary>
-    public static bool ExplorerHandlerInstalled =>
-        Registry.ClassesRoot.OpenSubKey(@"Directory\shellex\DragDropHandlers\NaxCopy") is not null;
+    public static bool ExplorerHandlerInstalled
+    {
+        get
+        {
+            using var key = Registry.ClassesRoot.OpenSubKey(@"Directory\shellex\DragDropHandlers\NaxCopy");
+            return key is not null;
+        }
+    }
 }

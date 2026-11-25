@@ -45,9 +45,10 @@ public static class JobHistory
     {
         describe ??= static f => f.Message;
         var result = job.Result ?? throw new InvalidOperationException("The job hasn't finished.");
+        var sources = job.Request.Mode == CopyMode.Delete && job.Request.Sources.Count == 0 ? job.Request.RemoveIfEmpty : job.Request.Sources;
         return new HistoryEntry(
             DateTimeOffset.Now, job.Request.Mode, result.State, job.IsRetry, job.Request.Destination,
-            [.. job.Request.Sources.Take(SourcesKept)], job.Request.Sources.Count,
+            [.. sources.Take(SourcesKept)], sources.Count,
             result.FilesCopied, result.FilesSkipped, result.Failures.Count, result.FilesVerified, result.BytesCopied,
             result.Elapsed.TotalSeconds,
             [.. result.Failures.Take(FailuresKept).Select(f => new HistoryFailure(f.Source.Length > 0 ? f.Source : f.Target, describe(f)))]);

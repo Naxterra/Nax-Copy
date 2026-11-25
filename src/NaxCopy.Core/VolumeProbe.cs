@@ -16,10 +16,17 @@ public static unsafe class VolumeProbe
 {
     public static string GetVolumeRoot(string path)
     {
-        var buffer = stackalloc char[1024];
-        return Win32.GetVolumePathName(Path.GetFullPath(path), buffer, 1024)
-            ? new string(buffer)
-            : Path.GetPathRoot(Path.GetFullPath(path)) ?? path;
+        var full = Path.GetFullPath(path);
+        var extended = Win32.Extended(full);
+        var capacity = Math.Max(1024, extended.Length + 2);
+        var buffer = capacity <= 2048 ? stackalloc char[capacity] : new char[capacity];
+        fixed (char* pointer = buffer)
+        {
+            if (!Win32.GetVolumePathName(extended, pointer, (uint)capacity))
+                return Path.GetPathRoot(full) ?? path;
+            var root = new string(pointer);
+            return root.Length >= 7 && root.StartsWith(@"\\?\", StringComparison.Ordinal) && root[5] == ':' ? root[4..] : root;
+        }
     }
 
     /// <summary>Stable \\?\Volume{GUID}\ name of the volume, so two drive letters or mount points of one volume compare equal.</summary>

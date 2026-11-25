@@ -11,7 +11,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.1.17',
+    [string]$Version = '0.1.18',
     [switch]$SkipTests,
     # A folder on another fixed NTFS drive for the cross-drive tests. Without it, the first such drive is used, and the
     # build fails when there is none: a release must not skip the moves between drives.

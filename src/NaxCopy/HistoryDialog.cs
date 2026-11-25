@@ -80,9 +80,23 @@ public static class HistoryDialog
         return panel;
     }
 
-    private static string Folder(HistoryEntry entry) =>
-        entry.Destination.Length > 0 ? entry.Destination
-        : entry.Sources.Count > 0 ? Path.GetDirectoryName(entry.Sources[0].TrimEnd('\\')) ?? entry.Sources[0] : "";
+    private static string Folder(HistoryEntry entry)
+    {
+        if (entry.Destination.Length > 0)
+            return entry.Destination;
+        if (entry.Sources.Count == 0)
+            return "";
+        var first = entry.Sources[0];
+        if (CopyJob.IsRecycleBinPath(first))
+        {
+            var drives = string.Join(", ", entry.Sources.Where(CopyJob.IsRecycleBinPath)
+                .Select(static item => Path.GetPathRoot(item)?.TrimEnd('\\'))
+                .Where(static root => !string.IsNullOrEmpty(root))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+            return L.Format("FromRecycleBin", drives);
+        }
+        return Path.GetDirectoryName(first.TrimEnd('\\')) ?? first;
+    }
 
     private static string N(long value) => value.ToString("N0", CultureInfo.CurrentCulture);
 }

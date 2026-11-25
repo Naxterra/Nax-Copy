@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.18 (2026-11-25)
+
+- Explorer's built-in "Empty Recycle Bin" and deletes inside the Recycle Bin stay with Explorer so recycled files and folders never split across two progress windows, and the Recycle Bin context menu now offers "Empty Recycle Bin with Nax-Copy" ("Papierkorb mit Nax-Copy leeren") alongside `nxcopy empty-recycle-bin` to permanently remove both recycled files and folders plus their `$I` records in one job, show their original names in the confirmation prompt, and refresh the Recycle Bin icon afterwards.
+- Permanent-delete permission checks inspect folder contents, so recycled or protected files request the existing administrator confirmation before deletion starts. Junction targets are not inspected, and sharing violations do not request elevation.
+- Child files inside writable folders whose own permissions omit reading attributes or synchronize access are deleted through their parent folder's delete-child right without unnecessary administrator prompts, and moves across drives or into existing folders check inner permissions before copying.
+- Retrying failed items now covers top-level files that could not be read during planning, jobs that failed the free-space check, elevated copy or move retries with access denied, and multi-subfolder moves where sibling subfolders were already removed.
+- Verification now checks every large non-conflicting copy before renaming it to its real target name, removes unverified direct small copies if verification fails, retries transient sharing locks while opening files for hashing, falls back to buffered reads on volumes that reject unbuffered I/O, and keeps copy speed and verification progress accurate across staged replacements and unchanged-move checks.
+- Unreadable directory junctions or reparse points inside a copied folder are skipped and reported individually instead of aborting the whole plan, and file-versus-folder target collisions are reported directly instead of prompting with empty target metadata.
+- Elevated job loading resolves short names, SUBST drives, and profile junctions when checking job files, and scheduled sync validation catches SUBST or junction overlaps between sources and destinations.
+- Closing a minimized window with running jobs restores it before asking, scheduled syncs waiting on an unplugged drive show the window so they can be cancelled, Task Scheduler errors decode OEM console text without broken umlauts, the Explorer extension honours the saved language and appears in right-drag menus for executables, the CLI handles long paths and invalid flags cleanly, and unused Windows App SDK AI and widget runtime components are no longer bundled.
+
 ## 0.1.17 (2026-11-06)
 
 - Schedule validation rejects null sources, null exclusions, invalid paths and invalid weekdays without crashing. A null schedules document or a null schedule entry is reported as unreadable.

@@ -14,6 +14,11 @@ public sealed record HandoffRequest(CopyMode Mode, string Destination, IReadOnly
     /// </summary>
     public bool Confirm { get; init; }
 
+    /// <summary>
+    /// Delete only: set for "Empty Recycle Bin with Nax-Copy" (mode 4); enumerates local Recycle Bins in Nax-Copy.
+    /// </summary>
+    public bool EmptyRecycleBin { get; init; }
+
     /// <summary>Sent by a second app instance started without files: the running one should show its window.</summary>
     public static HandoffRequest Activate { get; } = new(CopyMode.Copy, "", []);
 
@@ -62,7 +67,10 @@ public static class HandoffProtocol
         using var writer = new BinaryWriter(stream, Encoding.Unicode);
         writer.Write(0u); // length, patched below
         writer.Write(request.Mode == CopyMode.Delete ? MagicDelete : Magic);
-        writer.Write((request.Mode == CopyMode.Delete && request.Confirm ? 3u : (uint)request.Mode) | (request.ConfirmsAnswer ? ConfirmsAnswerFlag : 0u));
+        var wireMode = request.Mode == CopyMode.Delete
+            ? (request.EmptyRecycleBin ? 4u : request.Confirm ? 3u : 2u)
+            : (uint)request.Mode;
+        writer.Write(wireMode | (request.ConfirmsAnswer ? ConfirmsAnswerFlag : 0u));
         WriteString(writer, request.Destination);
         writer.Write((uint)request.Sources.Count);
         foreach (var source in request.Sources)
@@ -98,7 +106,7 @@ public static class HandoffProtocol
         {
             (Magic, 0) => CopyMode.Copy,
             (Magic, 1) => CopyMode.Move,
-            (MagicDelete, 2 or 3) => CopyMode.Delete,
+            (MagicDelete, 2 or 3 or 4) => CopyMode.Delete,
             var (_, other) => throw new InvalidDataException($"Hand-off mode {other} doesn't match the message type."),
         };
         var destination = ReadString(message);
@@ -106,7 +114,12 @@ public static class HandoffProtocol
         var sources = new List<string>(Math.Min(count, 100_000));
         for (var i = 0; i < count; i++)
             sources.Add(ReadString(message));
-        return new HandoffRequest(mode, destination, sources) { Confirm = rawMode == 3, ConfirmsAnswer = (flaggedMode & ConfirmsAnswerFlag) != 0 };
+        return new HandoffRequest(mode, destination, sources)
+        {
+            Confirm = rawMode is 3 or 4,
+            EmptyRecycleBin = rawMode == 4,
+            ConfirmsAnswer = (flaggedMode & ConfirmsAnswerFlag) != 0,
+        };
     }
 
     /// <summary>

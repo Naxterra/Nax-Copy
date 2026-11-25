@@ -42,6 +42,16 @@ public sealed record CopyRequest(IReadOnlyList<string> Sources, string Destinati
     /// a source folder. A selected source itself is never skipped. Used by scheduled syncs.
     /// </summary>
     public IReadOnlyList<string> ExcludedFolderNames { get; init; } = [];
+
+    /// <summary>
+    /// Elevated retry only: failed source items to re-plan inside <see cref="Sources"/> while keeping the original target layout.
+    /// </summary>
+    public IReadOnlyList<string> RetrySources { get; init; } = [];
+
+    /// <summary>
+    /// Elevated retry only: targets created by the earlier attempt that may be replaced without prompting again.
+    /// </summary>
+    public IReadOnlyList<string> ReplaceableTargets { get; init; } = [];
 }
 
 public sealed class CopyOptions
@@ -120,6 +130,8 @@ public enum FailureKind
     SourceFolderLeft,
     /// <summary>A drive-relative path such as "D:", which would mean an invisible current folder; refused.</summary>
     NotFullPath,
+    /// <summary>A file cannot replace an existing folder.</summary>
+    FileReplacesFolder,
 }
 
 /// <param name="Message">English, complete (for the CLI, logs and the history).</param>

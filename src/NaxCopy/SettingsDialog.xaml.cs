@@ -18,9 +18,10 @@ public sealed partial class SettingsDialog : ContentDialog
         var installed = SettingsStore.ExplorerHandlerInstalled;
         IntegrationSwitch.IsOn = installed && SettingsStore.ExplorerIntegration;
         IntegrationSwitch.IsEnabled = installed;
+        IntegrationSwitch.Toggled += (_, _) => DeleteSwitch.IsEnabled = SettingsStore.ExplorerHandlerInstalled && IntegrationSwitch.IsOn;
         IntegrationHint.Text = L.Get(installed ? "SettingsIntegrationHint" : "SettingsIntegrationMissing");
         DeleteSwitch.IsOn = installed && SettingsStore.DeleteIntegration;
-        DeleteSwitch.IsEnabled = installed;
+        DeleteSwitch.IsEnabled = installed && IntegrationSwitch.IsOn;
 
         foreach (var policy in Policies)
             ConflictBox.Items.Add(L.Get("Policy" + policy));
@@ -59,8 +60,11 @@ public sealed partial class SettingsDialog : ContentDialog
         // Without the Explorer extension the switches stay off and disabled, whatever the file says.
         if (IntegrationSwitch.IsEnabled)
             IntegrationSwitch.IsOn = snapshot.ExplorerIntegration;
-        if (DeleteSwitch.IsEnabled)
+        if (SettingsStore.ExplorerHandlerInstalled)
+        {
+            DeleteSwitch.IsEnabled = IntegrationSwitch.IsOn;
             DeleteSwitch.IsOn = snapshot.DeleteIntegration;
+        }
     }
 
     private void ShowStatus(string text)
@@ -134,6 +138,9 @@ public sealed partial class SettingsDialog : ContentDialog
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             App.WriteCrashLog(ex);
+            args.Cancel = true;
+            ShowStatus(L.Format("SettingsSaveFailed", ItemFailure.SystemText(ex)));
+            return;
         }
         App.Settings = settings;
         App.Queue.QueuePerDisk = settings.QueuePerDisk;

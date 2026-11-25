@@ -1,7 +1,10 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
 using NaxCopy.Core.Native;
 
 namespace NaxCopy.Core;
@@ -120,8 +123,11 @@ public sealed unsafe partial class CopyJob
         }
 
         // Recycle Bin items: once the content ($R…) is gone, its record ($I…) goes too, or it stays as an orphan.
+        var touchedRecycleBin = false;
         foreach (var source in request.Sources.Concat(request.RemoveIfEmpty))
         {
+            if (IsRecycleBinPath(source))
+                touchedRecycleBin = true;
             if (RecycleBinRecord(source) is { } record && !Path.Exists(source) && File.Exists(record))
             {
                 var code = DeleteOnce(new DeleteEntry(record, 0, FileAttributes.Normal));
@@ -130,17 +136,26 @@ public sealed unsafe partial class CopyJob
                         Kind: FailureKind.BinRecordLeft, Detail: ItemFailure.SystemText(code)));
             }
         }
+        if (touchedRecycleBin)
+            RefreshRecycleBinIcon();
     }
 
-    /// <summary>X:\$RECYCLE.BIN\&lt;SID&gt;\$Ixxxxxx for the content folder X:\$RECYCLE.BIN\&lt;SID&gt;\$Rxxxxxx, else null.</summary>
-    public static string? RecycleBinRecord(string path)
+    public static void RefreshRecycleBinIcon()
     {
-        var name = Path.GetFileName(path.TrimEnd('\\'));
-        var parent = Path.GetDirectoryName(path.TrimEnd('\\'));
-        var bin = parent is null ? null : Path.GetDirectoryName(parent);
-        if (!name.StartsWith("$R", StringComparison.OrdinalIgnoreCase) || bin is null
-            || !string.Equals(Path.GetFileName(bin), "$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase))
-            return null;
+        try
+        {
+            _ = Win32.SHUpdateRecycleBinIcon();
+        }
+        catch (Exception ex) when (ex is SEHException or ExternalException)
+        {
+            // Shell icon refresh is best-effort.
+        }
+    }
+
+    private static bool IsVolumeRecycleBinFolder(string? bin)
+    {
+        if (bin is null || !string.Equals(Path.GetFileName(bin), "$RECYCLE.BIN", StringComparison.OrdinalIgnoreCase))
+            return false;
         // Only the real Recycle Bin, at the root of its volume: a copy of a bin folder elsewhere (a backup) has files
         // with the same names, and deleting one item there must not take the $I file next to it (review 2026-10-28).
         try
@@ -148,14 +163,147 @@ public sealed unsafe partial class CopyJob
             var binParent = Path.GetDirectoryName(bin)?.TrimEnd('\\');
             var atDriveRoot = string.Equals(Path.GetPathRoot(bin)?.TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
             var atMountRoot = string.Equals(VolumeProbe.GetVolumeRoot(bin).TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
-            if (!atDriveRoot && !atMountRoot)
-                return null;
+            return atDriveRoot || atMountRoot;
         }
         catch (Exception ex) when (ex is IOException or ArgumentException)
         {
+            return false;
+        }
+    }
+
+    /// <summary>True when <paramref name="path"/> is a $R or $I entry directly inside a volume's Recycle Bin SID folder.</summary>
+    public static bool IsRecycleBinPath(string path)
+    {
+        var trimmed = path.TrimEnd('\\');
+        var name = Path.GetFileName(trimmed);
+        if (name.Length <= 2 || (!name.StartsWith("$R", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("$I", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        var parent = Path.GetDirectoryName(trimmed);
+        var bin = parent is null ? null : Path.GetDirectoryName(parent);
+        return IsVolumeRecycleBinFolder(bin);
+    }
+
+    /// <summary>X:\$RECYCLE.BIN\&lt;SID&gt;\$Ixxxxxx for the content entry X:\$RECYCLE.BIN\&lt;SID&gt;\$Rxxxxxx, else null.</summary>
+    public static string? RecycleBinRecord(string path)
+    {
+        var trimmed = path.TrimEnd('\\');
+        var name = Path.GetFileName(trimmed);
+        var parent = Path.GetDirectoryName(trimmed);
+        var bin = parent is null ? null : Path.GetDirectoryName(parent);
+        if (name.Length <= 2 || !name.StartsWith("$R", StringComparison.OrdinalIgnoreCase) || !IsVolumeRecycleBinFolder(bin))
+            return null;
+        return Path.Combine(parent!, "$I" + name[2..]);
+    }
+
+    /// <summary>
+    /// Collects all direct $R content items (both files and folders) and orphan $I records in the user's Recycle Bin
+    /// folders across ready fixed/removable drives (or <paramref name="roots"/> for tests). Never follows junctions on
+    /// $RECYCLE.BIN or the SID folder itself.
+    /// </summary>
+    public static List<string> CollectRecycleBinItems(string? userSid = null, IEnumerable<string>? roots = null)
+    {
+        var sid = string.IsNullOrEmpty(userSid) ? WindowsIdentity.GetCurrent().User?.Value : userSid;
+        if (string.IsNullOrEmpty(sid))
+            return [];
+
+        var rootList = roots ?? DriveInfo.GetDrives()
+            .Where(static d => d.DriveType is DriveType.Fixed or DriveType.Removable && d.IsReady)
+            .Select(static d => d.RootDirectory.FullName);
+
+        var result = new List<string>();
+        var enumerationOptions = new EnumerationOptions { RecurseSubdirectories = false, AttributesToSkip = 0, IgnoreInaccessible = true };
+        foreach (var rawRoot in rootList)
+        {
+            if (string.IsNullOrWhiteSpace(rawRoot))
+                continue;
+            var root = rawRoot.TrimEnd('\\') + "\\";
+            var bin = Path.Combine(root, "$RECYCLE.BIN");
+            var sidFolder = Path.Combine(bin, sid);
+            try
+            {
+                if (!Directory.Exists(bin) || !Directory.Exists(sidFolder))
+                    continue;
+                if ((File.GetAttributes(bin) & FileAttributes.ReparsePoint) != 0
+                    || (File.GetAttributes(sidFolder) & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
+                var rSuffixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var iEntries = new List<(string Suffix, string Path)>();
+                foreach (var entry in new FileSystemEnumerable<(string Name, string FullPath, bool IsDirectory)>(
+                             sidFolder,
+                             static (ref FileSystemEntry e) => (e.FileName.ToString(), e.ToFullPath(), e.IsDirectory),
+                             enumerationOptions))
+                {
+                    if (entry.Name.Length <= 2)
+                        continue;
+                    if (entry.Name.StartsWith("$R", StringComparison.OrdinalIgnoreCase))
+                    {
+                        rSuffixes.Add(entry.Name[2..]);
+                        result.Add(entry.FullPath);
+                    }
+                    else if (!entry.IsDirectory && entry.Name.StartsWith("$I", StringComparison.OrdinalIgnoreCase))
+                    {
+                        iEntries.Add((entry.Name[2..], entry.FullPath));
+                    }
+                }
+                foreach (var (suffix, iPath) in iEntries)
+                {
+                    if (!rSuffixes.Contains(suffix))
+                        result.Add(iPath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Skip unreadable or vanished volume bins so the remaining drives still collect cleanly.
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Reads the original path stored inside a Recycle Bin $I record (for $R or $I paths), or null if unreadable.</summary>
+    public static string? ReadRecycleBinOriginalPath(string path)
+    {
+        if (!IsRecycleBinPath(path))
+            return null;
+        var trimmed = path.TrimEnd('\\');
+        var name = Path.GetFileName(trimmed);
+        var recordPath = name.StartsWith("$I", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : Path.Combine(Path.GetDirectoryName(trimmed)!, "$I" + name[2..]);
+        try
+        {
+            using var stream = File.Open(Win32.Extended(recordPath), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> buffer = stackalloc byte[8192];
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var n = stream.Read(buffer[total..]);
+                if (n <= 0)
+                    break;
+                total += n;
+            }
+            if (total < 26)
+                return null;
+            var version = BinaryPrimitives.ReadInt64LittleEndian(buffer[..8]);
+            string? decoded = null;
+            if (version == 2 && total >= 28)
+            {
+                var chars = BinaryPrimitives.ReadInt32LittleEndian(buffer.Slice(24, 4));
+                if (chars > 0 && 28 + chars * 2 <= total)
+                    decoded = Encoding.Unicode.GetString(buffer.Slice(28, chars * 2)).TrimEnd('\0');
+            }
+            else if (version == 1)
+            {
+                var raw = Encoding.Unicode.GetString(buffer.Slice(24, (total - 24) & ~1));
+                var nul = raw.IndexOf('\0');
+                decoded = nul >= 0 ? raw[..nul] : raw;
+            }
+            return !string.IsNullOrWhiteSpace(decoded) && !decoded.Any(char.IsControl) ? decoded : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
             return null;
         }
-        return Path.Combine(parent!, "$I" + name[2..]);
     }
 
     /// <summary>
@@ -471,7 +619,7 @@ public sealed unsafe partial class CopyJob
     /// Deletes one entry by its name inside an already checked folder handle (NtCreateFile with RootDirectory), never
     /// following a link at the entry itself. 0 or a Win32 error code.
     /// </summary>
-    private static int DeleteInFolder(Microsoft.Win32.SafeHandles.SafeFileHandle folder, DeleteEntry entry)
+    private static int DeleteInFolder(Microsoft.Win32.SafeHandles.SafeFileHandle folder, DeleteEntry entry, FileIdentity? expected = null)
     {
         var name = Path.GetFileName(entry.Path);
         nint raw;
@@ -489,27 +637,29 @@ public sealed unsafe partial class CopyJob
             Win32.IoStatusBlock io;
             status = Win32.NtCreateFile(out raw, Win32.Delete | Win32.Synchronize | Win32.FileReadAttributes, &attributes, &io, null, 0, Win32.ShareAll,
                 Win32.FileOpen, Win32.FileOpenReparsePointOption | Win32.FileSynchronousIoNonAlert | Win32.FileOpenForBackupIntent, null, 0);
+            if (status < 0 && expected is null && Win32.RtlNtStatusToDosError(status) == Win32.ErrorAccessDenied)
+            {
+                // FILE_DELETE_CHILD on the parent grants DELETE on a child even when the child's DACL omits
+                // FILE_READ_ATTRIBUTES and SYNCHRONIZE; FILE_SYNCHRONOUS_IO_NONALERT requires SYNCHRONIZE.
+                status = Win32.NtCreateFile(out raw, Win32.Delete, &attributes, &io, null, 0, Win32.ShareAll,
+                    Win32.FileOpen, Win32.FileOpenReparsePointOption | Win32.FileOpenForBackupIntent, null, 0);
+            }
         }
         if (status < 0)
             return Win32.RtlNtStatusToDosError(status);
         using (var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(raw, ownsHandle: true))
         {
-            var flags = Win32.FileDispositionDelete | Win32.FileDispositionPosixSemantics | Win32.FileDispositionIgnoreReadOnlyAttribute;
-            if (Win32.SetFileInformationByHandle(handle, Win32.FileDispositionInfoEx, &flags, sizeof(uint)))
-                return 0;
-            var error = Marshal.GetLastPInvokeError();
-            if (error is not (Win32.ErrorInvalidParameter or Win32.ErrorNotSupported or Win32.ErrorInvalidFunction))
-                return error;
+            if (expected is { } identity && FileIdentity.Of(handle) != identity)
+                return Win32.ErrorAccessDenied;
+            return DeleteOpenedHandle(handle);
         }
-        // FAT32 and exFAT have no extended form, and no links either, so the classic path-based delete is safe there.
-        return DeleteOnce(entry);
     }
 
     private static bool IsInsideFolder(string path, string folder) =>
         path.Length > folder.Length + 1 && path[folder.Length] == '\\' && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>0 or a Win32 error code.</summary>
-    private static int DeleteOnce(DeleteEntry entry)
+    private static int DeleteOnce(DeleteEntry entry, FileIdentity? expected = null)
     {
         const uint delete = 0x00010000;
         const uint shareAll = 0x7;
@@ -518,22 +668,42 @@ public sealed unsafe partial class CopyJob
         const uint openReparsePoint = 0x00200000; // the link itself, not what it points to
 
         var path = Win32.Extended(entry.Path);
-        using (var handle = Win32.CreateFile(path, delete, shareAll, 0, openExisting, openReparsePoint | (entry.IsDirectory ? backupSemantics : 0), 0))
+        var flagsAndAttributes = openReparsePoint | (entry.IsDirectory ? backupSemantics : 0);
+        var handle = Win32.CreateFile(path, delete | Win32.FileReadAttributes, shareAll, 0, openExisting, flagsAndAttributes, 0);
+        if (handle.IsInvalid && expected is null && Marshal.GetLastPInvokeError() == Win32.ErrorAccessDenied)
         {
-            if (handle.IsInvalid)
-                return Marshal.GetLastPInvokeError();
-            var flags = Win32.FileDispositionDelete | Win32.FileDispositionPosixSemantics | Win32.FileDispositionIgnoreReadOnlyAttribute;
-            if (Win32.SetFileInformationByHandle(handle, Win32.FileDispositionInfoEx, &flags, sizeof(uint)))
-                return 0;
-            var error = Marshal.GetLastPInvokeError();
-            if (error is not (Win32.ErrorInvalidParameter or Win32.ErrorNotSupported or Win32.ErrorInvalidFunction))
-                return error;
+            handle.Dispose();
+            handle = Win32.CreateFile(path, delete, shareAll, 0, openExisting, flagsAndAttributes, 0);
         }
+        using (handle)
+        {
+            if (handle.IsInvalid) return Marshal.GetLastPInvokeError();
+            if (expected is { } identity && FileIdentity.Of(handle) != identity) return Win32.ErrorAccessDenied;
+            return DeleteOpenedHandle(handle);
+        }
+    }
 
-        // File systems without the extended form (FAT32, exFAT): clear read-only, then the classic call.
-        Win32.SetFileAttributes(path, (uint)FileAttributes.Normal);
-        var deleted = entry.IsDirectory ? Win32.RemoveDirectory(path) : Win32.DeleteFile(path);
-        return deleted ? 0 : Marshal.GetLastPInvokeError();
+    private static int DeleteOpenedHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+    {
+        var flags = Win32.FileDispositionDelete | Win32.FileDispositionPosixSemantics | Win32.FileDispositionIgnoreReadOnlyAttribute;
+        if (Win32.SetFileInformationByHandle(handle, Win32.FileDispositionInfoEx, &flags, sizeof(uint))) return 0;
+        int error = Marshal.GetLastPInvokeError();
+        if (error is not (Win32.ErrorInvalidParameter or Win32.ErrorNotSupported or Win32.ErrorInvalidFunction))
+            return error;
+
+        byte delete = 1;
+        if (Win32.SetFileInformationByHandle(handle, Win32.FileDispositionInfo, &delete, sizeof(byte))) return 0;
+        error = Marshal.GetLastPInvokeError();
+        if (error != Win32.ErrorAccessDenied || ReadHandleAttributes(handle) is not { } original ||
+            (original & FileAttributes.ReadOnly) == 0) return error;
+        using var writable = Win32.ReOpenFile(handle, Win32.Delete | Win32.FileReadAttributes | Win32.FileWriteAttributes,
+            Win32.ShareAll, Win32.FlagOpenReparsePoint | Win32.FlagBackupSemantics);
+        if (writable.IsInvalid || !SetHandleAttributes(writable, original & ~FileAttributes.ReadOnly))
+            return Marshal.GetLastPInvokeError();
+        if (Win32.SetFileInformationByHandle(writable, Win32.FileDispositionInfo, &delete, sizeof(byte))) return 0;
+        error = Marshal.GetLastPInvokeError();
+        SetHandleAttributes(writable, original);
+        return error;
     }
 
     /// <summary>

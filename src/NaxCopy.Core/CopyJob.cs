@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using NaxCopy.Core.Native;
 
+[assembly: InternalsVisibleTo("NaxCopy.Core.SmokeTests")]
+
 namespace NaxCopy.Core;
 
 /// <summary>
@@ -53,20 +55,38 @@ public sealed unsafe partial class CopyJob
     /// <summary>Asked for each conflict while the policy is <see cref="ConflictPolicy.Ask"/>. Calls are serialized. Without a resolver, conflicts are skipped.</summary>
     public Func<ConflictInfo, CancellationToken, Task<ConflictResolution>>? ConflictResolver { get; set; }
 
-    public bool IsPaused => !_running.IsSet;
+    /// <summary>Test-only hook called right before <see cref="FileVerifier.Matches"/> runs on <c>target</c>.</summary>
+    internal Action<string>? OnBeforeVerify { get; set; }
+
+    private readonly Lock _pauseLock = new();
+    private bool _finished;
+
+    public bool IsPaused
+    {
+        get
+        {
+            lock (_pauseLock) return !_finished && !_running.IsSet;
+        }
+    }
 
     public void Pause()
     {
-        _running.Reset();
-        if (Progress.State == JobState.Running)
-            Progress.State = JobState.Paused;
+        lock (_pauseLock)
+        {
+            if (_finished) return;
+            _running.Reset();
+            if (Progress.State == JobState.Running) Progress.State = JobState.Paused;
+        }
     }
 
     public void Resume()
     {
-        if (Progress.State == JobState.Paused)
-            Progress.State = JobState.Running;
-        _running.Set();
+        lock (_pauseLock)
+        {
+            if (_finished) return;
+            if (Progress.State == JobState.Paused) Progress.State = JobState.Running;
+            _running.Set();
+        }
     }
 
     public Task<CopyResult> RunAsync(CancellationToken cancellationToken = default) =>
@@ -183,6 +203,12 @@ public sealed unsafe partial class CopyJob
             Progress.Clock.Stop();
             Progress.CurrentFile = null;
             registration.Dispose();
+            _conflictGate.Dispose();
+            lock (_pauseLock)
+            {
+                _finished = true;
+                _running.Dispose();
+            }
             NativeMemory.Free(cancelFlag);
             _cancelFlag = null;
         }
@@ -255,17 +281,9 @@ public sealed unsafe partial class CopyJob
             }
             else
             {
-                try
-                {
-                    ClearBlockingAttributes(source);
-                    File.Delete(source);
-                    return null;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    error = ex;
-                    code = ex.HResult & 0xFFFF;
-                }
+                code = DeleteOnce(new DeleteEntry(source, 0, FileAttributes.Normal));
+                if (code is 0 or Win32.ErrorFileNotFound or Win32.ErrorPathNotFound) return null;
+                error = new IOException(new Win32Exception(code).Message, code);
             }
             if (code is not (Win32.ErrorSharingViolation or Win32.ErrorLockViolation) || waited.Elapsed + pause > Options.SourceInUseWait
                 || _cancellation.WaitHandle.WaitOne(pause))
@@ -293,6 +311,8 @@ public sealed unsafe partial class CopyJob
     private void RecordSourceFolders(CopyPlan plan)
     {
         foreach (var folder in plan.Files.Select(static f => Path.GetDirectoryName(f.Source)).OfType<string>() // renames too: an equal target deletes their original
+                     .Concat(plan.SourceDirectoriesToRemove)
+                     .Concat(plan.SourceDirectoriesToRemove.Select(static path => Path.GetDirectoryName(path)).OfType<string>())
                      .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (plan.SourceFolders.ContainsKey(folder))
@@ -384,6 +404,7 @@ public sealed unsafe partial class CopyJob
         // Targets of direct copies (small file, no conflict) cut off by a lost drive: each may hold a partial file.
         HashSet<string>? cutOff = null;
         var alreadyThere = false; // a move's target was found equal to the source: nothing to copy, the original goes
+        var verifiedBeforeSwap = false;
 
         while (!alreadyThere)
         {
@@ -402,7 +423,15 @@ public sealed unsafe partial class CopyJob
                 Progress.Copying.Enter();
             try
             {
-                code = file.Rename ? MoveOnce(file.Source, target, overwrite) : CopyOnce(file, target, overwrite, state);
+                code = file.Rename ? MoveOnce(file.Source, target, overwrite) : CopyOnce(file, target, overwrite, state, out verifiedBeforeSwap);
+            }
+            catch (StagedVerificationException ex)
+            {
+                var cause = ex.InnerException;
+                Fail(file, target, ex.Message, cause is null ? 0 : cause.HResult & 0xFFFF, state, verification: true,
+                    kind: cause is null ? FailureKind.VerifyMismatch : FailureKind.VerifyError,
+                    detail: cause is null ? null : ItemFailure.SystemText(cause));
+                return;
             }
             finally
             {
@@ -421,13 +450,30 @@ public sealed unsafe partial class CopyJob
                 break;
             }
 
-            if (code is Win32.ErrorFileExists or Win32.ErrorAlreadyExists && !overwrite)
+            if ((code is Win32.ErrorFileExists or Win32.ErrorAlreadyExists
+                    || (code == Win32.ErrorAccessDenied && !file.IsDirectory && Directory.Exists(Win32.Extended(target))))
+                && !overwrite)
             {
                 // The "existing target" may be the source itself under another path (a SUBST letter, a junction).
                 // Replacing it would copy the file onto itself, and a move would then delete the only copy.
                 if (FileIdentity.Same(file.Source, target))
                 {
                     Fail(file, target, "Source and target are the same file; nothing was changed.", code, state, kind: FailureKind.SameFile);
+                    return;
+                }
+                var targetIsDirectory = Directory.Exists(Win32.Extended(target));
+                if (file.IsDirectory != targetIsDirectory)
+                {
+                    var effectivePolicy = _conflictOverride >= 0 ? (ConflictPolicy)_conflictOverride : Options.Conflict;
+                    if (effectivePolicy == ConflictPolicy.KeepBoth)
+                    {
+                        target = PathNames.Unique(target);
+                        continue;
+                    }
+                    if (file.IsDirectory)
+                        Fail(file, target, "A folder cannot replace an existing file.", code, state, kind: FailureKind.FolderReplacesFile);
+                    else
+                        Fail(file, target, "A file cannot replace an existing folder.", code, state, kind: FailureKind.FileReplacesFolder);
                     return;
                 }
                 // A retry replaces what its own earlier attempt created; anything else may be the user's file.
@@ -477,7 +523,7 @@ public sealed unsafe partial class CopyJob
                         // deleted below without copying. Different after all, the target is replaced like any changed file.
                         try
                         {
-                            if (!Verify(file, target, state))
+                            if (!Verify(file, target, state, precheck: true))
                             {
                                 overwrite = true;
                                 continue;
@@ -493,6 +539,7 @@ public sealed unsafe partial class CopyJob
                                 kind: FailureKind.VerifyError, detail: ItemFailure.SystemText(ex));
                             return;
                         }
+                        SettleVerify(file, state);
                         Interlocked.Increment(ref Progress.FilesVerified);
                         alreadyThere = true;
                         continue;
@@ -538,10 +585,16 @@ public sealed unsafe partial class CopyJob
 
         if (!file.Rename && _verify && !alreadyThere) // an equal target was compared already
         {
+            var isUnstagedNewTarget = !verifiedBeforeSwap && !overwrite && file.Size < _tuning.LargeFileThreshold;
             try
             {
-                if (!Verify(file, target, state))
+                if (!verifiedBeforeSwap && !Verify(file, target, state))
                 {
+                    if (isUnstagedNewTarget)
+                    {
+                        DeleteQuietly(target);
+                        _createdTargets.TryRemove(target, out _);
+                    }
                     Fail(file, target, "Verification failed: the copy differs from the source.", 0, state, verification: true, kind: FailureKind.VerifyMismatch);
                     return;
                 }
@@ -549,10 +602,20 @@ public sealed unsafe partial class CopyJob
             }
             catch (OperationCanceledException)
             {
+                if (isUnstagedNewTarget)
+                {
+                    DeleteQuietly(target);
+                    _createdTargets.TryRemove(target, out _);
+                }
                 return;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                if (isUnstagedNewTarget)
+                {
+                    DeleteQuietly(target);
+                    _createdTargets.TryRemove(target, out _);
+                }
                 Fail(file, target, "Verification failed: " + ex.Message, ex.HResult & 0xFFFF, state, verification: true,
                     kind: FailureKind.VerifyError, detail: ItemFailure.SystemText(ex));
                 return;
@@ -588,8 +651,9 @@ public sealed unsafe partial class CopyJob
     /// (from 4,400 to 1,780 files/s, measured 2026-10-27), and a small file takes about a millisecond, so a crash can leave
     /// at most one incomplete small file per worker.
     /// </summary>
-    private int CopyOnce(PlannedFile file, string target, bool overwrite, LargeCopyState state)
+    private int CopyOnce(PlannedFile file, string target, bool overwrite, LargeCopyState state, out bool verified)
     {
+        verified = false;
         if (!overwrite && file.Size < _tuning.LargeFileThreshold)
             return CopyOnceDirect(file, target, overwrite: false, state);
         var extendedTarget = Win32.Extended(target);
@@ -597,53 +661,93 @@ public sealed unsafe partial class CopyJob
             return Win32.ErrorFileExists; // before copying anything; the rename below catches a target that appears meanwhile
         if (file.Size >= _tuning.LargeFileThreshold)
             RemoveStaleStaging(target);
-        var staging = StagingName(target);
-        var code = CopyOnceDirect(file, staging, overwrite: false, state);
-        if (code == 0)
+        string staging = "";
+        int code = 0;
+        for (var stagingAttempt = 0; stagingAttempt < 4; stagingAttempt++)
         {
+            staging = StagingName(target);
+            code = CopyOnceDirect(file, staging, overwrite: false, state);
+            if (code is not (Win32.ErrorFileExists or Win32.ErrorAlreadyExists))
+                break;
+        }
+        if (code != 0)
+        {
+            if (code is not (Win32.ErrorFileExists or Win32.ErrorAlreadyExists)) DeleteQuietly(staging);
+            return code;
+        }
+        try
+        {
+            if (_verify)
+            {
+                var pausedCopying = file.Size < _tuning.LargeFileThreshold;
+                if (pausedCopying)
+                    Progress.Copying.Exit();
+                try
+                {
+                    verified = Verify(file, staging, state);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new StagedVerificationException("Verification failed: " + ex.Message, ex);
+                }
+                finally
+                {
+                    if (pausedCopying)
+                        Progress.Copying.Enter();
+                }
+                if (!verified)
+                    throw new StagedVerificationException("Verification failed: the copy differs from the source.");
+            }
+            _cancellation.ThrowIfCancellationRequested();
+
             // The file being replaced keeps its attributes until the new copy is complete: they are cleared only now
             // (a read-only target can't be replaced) and put back if the swap fails (review 2026-10-28).
             var cleared = overwrite ? ClearBlockingAttributesFor(extendedTarget) : null;
             if (!Win32.MoveFileEx(Win32.Extended(staging), extendedTarget, overwrite ? Win32.MoveFileReplaceExisting : 0))
             {
                 code = Marshal.GetLastPInvokeError();
-                if (cleared is { } original)
-                    RestoreAttributes(extendedTarget, original);
+                if (cleared is { Identity: { } identity } original)
+                {
+                    using var handle = Win32.CreateFile(extendedTarget, Win32.FileReadAttributes | Win32.FileWriteAttributes,
+                        Win32.ShareAll, 0, Win32.OpenExisting, Win32.FlagOpenReparsePoint, 0);
+                    if (!handle.IsInvalid && FileIdentity.Of(handle) == identity)
+                        SetHandleAttributes(handle, original.Attributes);
+                }
             }
         }
-        if (code != 0)
+        finally
+        {
             DeleteQuietly(staging);
+        }
         return code;
     }
 
+    private sealed class StagedVerificationException(string message, Exception? cause = null) : IOException(message, cause);
+
     /// <summary>Clears read-only, hidden and system on a file; returns its attributes before, or null when nothing changed.</summary>
-    private static FileAttributes? ClearBlockingAttributesFor(string path)
+    private static (FileIdentity? Identity, FileAttributes Attributes)? ClearBlockingAttributesFor(string path)
     {
-        try
-        {
-            var attributes = File.GetAttributes(path);
-            const FileAttributes blocking = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
-            if ((attributes & blocking) == 0 || (attributes & FileAttributes.Directory) != 0)
-                return null;
-            File.SetAttributes(path, attributes & ~blocking);
-            return attributes;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null; // gone or not readable: the swap reports the real error
-        }
+        const FileAttributes blocking = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
+        using var handle = Win32.CreateFile(Win32.Extended(path), Win32.FileReadAttributes | Win32.FileWriteAttributes,
+            Win32.ShareAll, 0, Win32.OpenExisting, Win32.FlagOpenReparsePoint, 0);
+        if (!handle.IsInvalid && ReadHandleAttributes(handle) is { } attributes &&
+            (attributes & blocking) != 0 && (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 &&
+            SetHandleAttributes(handle, attributes & ~blocking))
+            return (FileIdentity.Of(handle), attributes);
+        return null;
     }
 
-    private static void RestoreAttributes(string path, FileAttributes attributes)
+    private static FileAttributes? ReadHandleAttributes(Microsoft.Win32.SafeHandles.SafeFileHandle file)
     {
-        try
-        {
-            File.SetAttributes(path, attributes);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort; the file itself is untouched.
-        }
+        Win32.FileBasicInformation info;
+        return Win32.GetFileInformationByHandleEx(file, Win32.FileBasicInfo, &info, (uint)sizeof(Win32.FileBasicInformation))
+            ? info.Attributes : null;
+    }
+
+    private static bool SetHandleAttributes(Microsoft.Win32.SafeHandles.SafeFileHandle file, FileAttributes attributes)
+    {
+        var info = new Win32.FileBasicInformation { Attributes = attributes == 0 ? FileAttributes.Normal : attributes };
+        return Win32.SetFileInformationByHandle(file, Win32.FileBasicInfo, &info, (uint)sizeof(Win32.FileBasicInformation));
     }
 
     private const string StagingMarker = ".naxcopy-";
@@ -821,9 +925,10 @@ public sealed unsafe partial class CopyJob
             : Marshal.GetLastPInvokeError();
 
     /// <summary>Reads source and copy back and compares them, counting the reads into the progress. Pausing the job pauses the check.</summary>
-    private bool Verify(PlannedFile file, string target, LargeCopyState state)
+    private bool Verify(PlannedFile file, string target, LargeCopyState state, bool precheck = false)
     {
         var expected = 2 * file.Size;
+        var countTowardTotal = !precheck && !state.VerifyCounted;
         long sourceRead = 0, targetRead = 0, read = 0;
         var gate = new Lock();
         Interlocked.Add(ref Progress.VerifyingReads, expected);
@@ -831,6 +936,7 @@ public sealed unsafe partial class CopyJob
         try
         {
             // Reading both at once pays off for large files only; for a small file a second thread costs more than it saves.
+            OnBeforeVerify?.Invoke(target);
             var parallel = _verifyInParallel && file.Size >= _tuning.LargeFileThreshold;
             return FileVerifier.Matches(file.Source, target, _cancellation, parallel, (bytes, isCopy) =>
             {
@@ -850,7 +956,7 @@ public sealed unsafe partial class CopyJob
                 if (delta != 0)
                 {
                     Interlocked.Add(ref Progress.VerifyingDoneReads, delta);
-                    Interlocked.Add(ref Progress.VerifiedReads, delta);
+                    if (countTowardTotal) Interlocked.Add(ref Progress.VerifiedReads, delta);
                     Interlocked.Add(ref Progress.ComparedReads, delta);
                 }
                 if (!_running.IsSet)
@@ -866,8 +972,11 @@ public sealed unsafe partial class CopyJob
             Progress.Verifying.Exit();
             Interlocked.Add(ref Progress.VerifyingReads, -expected);
             Interlocked.Add(ref Progress.VerifyingDoneReads, -done);
-            Interlocked.Add(ref Progress.VerifiedReads, expected - done);
-            state.VerifyCounted = true;
+            if (countTowardTotal)
+            {
+                Interlocked.Add(ref Progress.VerifiedReads, expected - done);
+                state.VerifyCounted = true;
+            }
         }
     }
 
@@ -882,6 +991,12 @@ public sealed unsafe partial class CopyJob
 
     [UnmanagedCallersOnly]
     private static int OnLargeFileProgress(Win32.CopyFile2Message* message, void* context)
+    {
+        try { return ReportLargeFileProgress(message, context); }
+        catch (Exception) { return Win32.CopyFile2ProgressCancel; }
+    }
+
+    private static int ReportLargeFileProgress(Win32.CopyFile2Message* message, void* context)
     {
         var state = (LargeCopyState)GCHandle.FromIntPtr((nint)context).Target!;
         var job = state.Job;
@@ -1081,11 +1196,20 @@ public sealed unsafe partial class CopyJob
     private void RemoveEmptySourceDirectories(CopyPlan plan)
     {
         var plannedFolders = new HashSet<string>(plan.SourceDirectoriesToRemove, StringComparer.OrdinalIgnoreCase);
+        using var parents = new ParentCache(this);
         foreach (var directory in plan.SourceDirectoriesToRemove)
         {
             try
             {
-                if (Directory.EnumerateFileSystemEntries(directory).ToList() is { Count: > 0 } left)
+                var extended = Win32.Extended(directory);
+                var attributes = File.GetAttributes(extended);
+                if ((attributes & FileAttributes.Directory) == 0 ||
+                    (attributes & FileAttributes.ReparsePoint) != 0 && DeleteEntry.IsLink(extended))
+                    throw new IOException("The source folder was replaced after the move was planned.");
+                bool hasIdentity = _plannedFolders.TryGetValue(directory, out var plannedIdentity);
+                if (hasIdentity && FileIdentity.Of(directory) != plannedIdentity)
+                    throw new IOException("The source folder was replaced after the move was planned.");
+                if (Directory.EnumerateFileSystemEntries(extended).Select(entry => Path.Combine(directory, Path.GetFileName(entry))).ToList() is { Count: > 0 } left)
                 {
                     // Explained: what this run or an earlier one really left (skipped, failed, refused), and planned
                     // subfolders, which were checked on their own just before (deepest first).
@@ -1094,8 +1218,26 @@ public sealed unsafe partial class CopyJob
                             Kind: FailureKind.SourceFolderLeft));
                     continue; // something was skipped, failed or added; leave it where it is
                 }
-                File.SetAttributes(directory, FileAttributes.Directory);
-                Directory.Delete(directory);
+                var parent = Path.GetDirectoryName(directory);
+                var entry = new DeleteEntry(directory, 0, FileAttributes.Directory);
+                int error;
+                if (parent is not null && _plannedFolders.ContainsKey(parent))
+                {
+                    var handle = parents.Open(parent) ?? throw new IOException("The source folder's parent changed after the move was planned.");
+                    error = DeleteInFolder(handle, entry, hasIdentity ? plannedIdentity : null);
+                }
+                else
+                {
+                    if (parent is not null && parents.BecameLink(parent, cached: false) is not null)
+                        throw new IOException("The source folder's parent became a link after the move was planned.");
+                    error = DeleteOnce(entry, hasIdentity ? plannedIdentity : null);
+                }
+                if (error != 0 && error is not (Win32.ErrorFileNotFound or Win32.ErrorPathNotFound))
+                    throw new IOException(new Win32Exception(error).Message, error);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Already removed on an earlier run or by a rename.
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -1105,14 +1247,7 @@ public sealed unsafe partial class CopyJob
         }
     }
 
-    private static void ClearBlockingAttributes(string path)
-    {
-        // CopyFile2 and DeleteFile refuse read-only (and CopyFile2 hidden) targets.
-        var attributes = File.GetAttributes(path);
-        const FileAttributes blocking = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
-        if ((attributes & blocking) != 0 && (attributes & FileAttributes.Directory) == 0)
-            File.SetAttributes(path, attributes & ~blocking);
-    }
+    private static void ClearBlockingAttributes(string path) => ClearBlockingAttributesFor(path);
 
     private static string ExistingAncestor(string path)
     {

@@ -17,13 +17,18 @@
 //     subfolders arrive (Explorer recursing = deleting permanently), still with FOF_ALLOWUNDO, after "No" nothing.
 //     Up to 0.1.13 those subfolders were taken over. Since 0.1.14 they stay with Explorer: a folder and its own
 //     subfolder selected together and recycled look the same, and taking that over would delete it permanently.
-//   - Recycle Bin (delete an item there, or "Empty Recycle Bin"): each item's content folder X:\$RECYCLE.BIN\<SID>\$R…
-//     arrives without FOF_ALLOWUNDO -> taken over; Nax-Copy also deletes its $I… record. Declined, Explorer keeps both.
+//   - Recycle Bin (delete an item there, or "Empty Recycle Bin"): left to Explorer, because the shell never calls copy
+//     hooks for files and taking only folders over would split the job between Explorer and Nax-Copy. "Empty Recycle
+//     Bin with Nax-Copy" handles the entire Recycle Bin (files and folders) in one Nax-Copy job instead.
 // The shell never calls copy hooks for files, so files always stay with Explorer there.
 //
 // "Delete with Nax-Copy": a context-menu verb (AllFilesystemObjects\shell\NaxCopy.Delete, DelegateExecute =
 // IExecuteCommand) for any selection of files and folders. It hands the whole selection over; Nax-Copy asks before
 // deleting, since nobody else has.
+//
+// "Empty Recycle Bin with Nax-Copy": a context-menu verb on the Recycle Bin (CLSID_RecycleBin\shell\NaxCopy.Empty,
+// DelegateExecute = IExecuteCommand). It asks Nax-Copy to empty all local Recycle Bins (both files and folders) in
+// one job after confirming.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -48,6 +53,8 @@ static const CLSID CLSID_NaxCopyHandler = {0x71612210, 0x29a3, 0x46fa, {0xa7, 0x
 static const CLSID CLSID_NaxCopyDeleteHook = {0x5d2c8a3e, 0x9b47, 0x4e1f, {0xa6, 0xd0, 0x7c, 0x3b, 0x91, 0xe4, 0xf2, 0x58}};
 // {B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}
 static const CLSID CLSID_NaxCopyDeleteCommand = {0xb6f0d3a1, 0x7c2e, 0x4f59, {0x9a, 0x84, 0x2e, 0x1d, 0x6c, 0x5b, 0x7f, 0x30}};
+// {8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}
+static const CLSID CLSID_NaxCopyEmptyRecycleBin = {0x8a4e91c2, 0x5d1b, 0x47e8, {0x9c, 0x63, 0x1f, 0x28, 0xb7, 0x4d, 0x90, 0xe5}};
 
 static const UINT CommandCopy = 1;   // Explorer's own drop-menu command ids
 static const UINT CommandMove = 2;
@@ -86,28 +93,32 @@ void Log(const wchar_t* format, ...)
     DWORD enabled = 0, size = sizeof(enabled);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\NaxCopy", L"ShellLog", RRF_RT_REG_DWORD, nullptr, &enabled, &size) != ERROR_SUCCESS || !enabled)
         return;
-    wchar_t line[4096];
+    wchar_t line[4096] = {};
     SYSTEMTIME now;
     GetLocalTime(&now);
     wchar_t process[MAX_PATH] = L"";
-    GetModuleFileNameW(nullptr, process, MAX_PATH);
+    if (GetModuleFileNameW(nullptr, process, MAX_PATH) >= MAX_PATH)
+        process[0] = L'\0';
     int used = swprintf_s(line, L"%02u:%02u:%02u.%03u [%s:%lu] ", now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
                           PathFindFileNameW(process), GetCurrentThreadId());
+    if (used < 0 || static_cast<size_t>(used) >= _countof(line) - 3)
+        return;
     va_list args;
     va_start(args, format);
     _vsnwprintf_s(line + used, _countof(line) - used - 3, _TRUNCATE, format, args);
     va_end(args);
     wcscat_s(line, L"\r\n");
 
-    wchar_t path[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH))
+    wchar_t local[MAX_PATH] = {};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, _countof(local));
+    if (length == 0 || length >= _countof(local))
         return;
-    wcscat_s(path, L"\\NaxCopy");
-    CreateDirectoryW(path, nullptr);
-    wcscat_s(path, L"\\shell.log");
+    std::wstring path = std::wstring(local) + L"\\NaxCopy";
+    CreateDirectoryW(path.c_str(), nullptr);
+    path += L"\\shell.log";
     char utf8[8192];
     int bytes = WideCharToMultiByte(CP_UTF8, 0, line, -1, utf8, sizeof(utf8), nullptr, nullptr) - 1;
-    HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
+    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return;
     DWORD written;
@@ -147,16 +158,20 @@ std::wstring PipeName()
     return L"\\\\.\\pipe\\NaxCopy-" + std::to_wstring(session);
 }
 
-std::wstring VolumeOf(const std::wstring& path)
-{
-    wchar_t volume[MAX_PATH];
-    return GetVolumePathNameW(path.c_str(), volume, MAX_PATH) ? std::wstring(volume) : std::wstring();
-}
-
 // \\?\ form for paths at or beyond MAX_PATH, which explorer.exe (not long-path aware) can't open otherwise.
 std::wstring Extended(const std::wstring& path)
 {
     return path.size() >= MAX_PATH - 12 && path.rfind(L"\\\\", 0) != 0 ? L"\\\\?\\" + path : path;
+}
+
+std::wstring VolumeOf(const std::wstring& path)
+{
+    auto extended = Extended(path);
+    std::wstring volume((std::max)(size_t{MAX_PATH}, extended.size() + 2), L'\0');
+    if (!GetVolumePathNameW(extended.c_str(), volume.data(), static_cast<DWORD>(volume.size()))) return {};
+    volume.resize(wcslen(volume.c_str()));
+    if (volume.size() >= 7 && volume.starts_with(L"\\\\?\\") && volume[5] == L':') volume.erase(0, 4);
+    return volume;
 }
 
 // Local fixed or removable drive, and the item really exists (zip contents, phones and other virtual items don't).
@@ -171,6 +186,32 @@ bool IsLocalExistingPath(const std::wstring& path)
 
 bool GermanUi()
 {
+    wchar_t local[MAX_PATH] = {};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, _countof(local));
+    if (length > 0 && length < _countof(local))
+    {
+        std::wstring path = std::wstring(local) + L"\\NaxCopy\\language.txt";
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            char buffer[16] = {};
+            DWORD read = 0;
+            BOOL ok = ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+            CloseHandle(file);
+            if (ok && read >= 2)
+            {
+                const char* start = buffer;
+                if (read >= 3 && static_cast<unsigned char>(buffer[0]) == 0xEF && static_cast<unsigned char>(buffer[1]) == 0xBB && static_cast<unsigned char>(buffer[2]) == 0xBF)
+                    start += 3;
+                while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n')
+                    ++start;
+                if (_strnicmp(start, "de", 2) == 0)
+                    return true;
+                if (_strnicmp(start, "en", 2) == 0)
+                    return false;
+            }
+        }
+    }
     return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_GERMAN;
 }
 
@@ -249,8 +290,17 @@ bool ServerIsNaxCopy(HANDLE pipe, const std::wstring& app)
         return false;
     wchar_t image[MAX_PATH * 2];
     DWORD length = _countof(image);
-    bool sameImage = QueryFullProcessImageNameW(server, 0, image, &length)
-        && (_wcsicmp(image, app.c_str()) == 0 || (!app.empty() && !FinalPathOf(image).empty() && _wcsicmp(FinalPathOf(image).c_str(), FinalPathOf(app.c_str()).c_str()) == 0));
+    bool sameImage = false;
+    if (QueryFullProcessImageNameW(server, 0, image, &length))
+    {
+        sameImage = _wcsicmp(image, app.c_str()) == 0;
+        if (!sameImage && !app.empty())
+        {
+            std::wstring imageFinal = FinalPathOf(image);
+            std::wstring appFinal = FinalPathOf(app.c_str());
+            sameImage = !imageFinal.empty() && _wcsicmp(imageFinal.c_str(), appFinal.c_str()) == 0;
+        }
+    }
     std::vector<BYTE> serverUser = UserOfProcess(server);
     // Never hand work to a Nax-Copy with more rights than Explorer: that would run it elevated without a UAC prompt.
     // An elevated Nax-Copy opens no pipe since 0.1.14; this keeps an older or tampered one out too (review 2026-10-28).
@@ -355,11 +405,11 @@ bool OverlappedIo(HANDLE pipe, bool write, void* data, DWORD size, DWORD timeout
     return ok;
 }
 
-enum : DWORD { ModeCopy = 0, ModeMove = 1, ModeDelete = 2, ModeDeleteAsk = 3 };
+enum : DWORD { ModeCopy = 0, ModeMove = 1, ModeDelete = 2, ModeDeleteAsk = 3, ModeEmptyRecycleBin = 4 };
 static const DWORD ConfirmsAnswerFlag = 0x100; // this client sends one more byte once it has the answer (0.1.14)
 
-// Message: magic, operation (0 copy, 1 move, 2 delete, 3 delete after asking), destination, count, sources; strings
-// are length-prefixed UTF-16. For a delete the destination is the folder to remove once it is empty, or "".
+// Message: magic, operation (0 copy, 1 move, 2 delete, 3 delete after asking, 4 empty Recycle Bin), destination, count,
+// sources; strings are length-prefixed UTF-16. For a delete the destination is the folder to remove once it is empty, or "".
 // Nax-Copy answers one byte (1 = accepted) as soon as it has parsed the request.
 bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std::wstring>& sources, const Timeouts& timeouts = HandlerTimeouts)
 {
@@ -393,7 +443,7 @@ bool HandOff(DWORD mode, const std::wstring& destination, const std::vector<std:
     BYTE confirm = 1;
     accepted = accepted && OverlappedIo(pipe, true, &confirm, 1, 1000);
     CloseHandle(pipe);
-    static const wchar_t* names[] = {L"copy", L"move", L"delete", L"delete (ask)"};
+    static const wchar_t* names[] = {L"copy", L"move", L"delete", L"delete (ask)", L"empty recycle bin"};
     Log(L"hand-off %s: %s, %zu source(s) -> \"%s\"", accepted ? L"accepted" : L"FAILED", names[mode], sources.size(), destination.c_str());
     return accepted;
 }
@@ -638,26 +688,6 @@ bool DeleteProcessAllowed()
 #endif
 }
 
-// X:\$RECYCLE.BIN\<SID>\$Rxxxxxx: the content of one Recycle Bin item (its record is the $Ixxxxxx next to it).
-bool IsRecycleBinItem(const std::wstring& path)
-{
-    std::wstring parent = path;
-    PathRemoveFileSpecW(parent.data());
-    parent.resize(wcslen(parent.c_str()));
-    std::wstring grandParent = parent;
-    PathRemoveFileSpecW(grandParent.data());
-    grandParent.resize(wcslen(grandParent.c_str()));
-    if (_wcsnicmp(PathFindFileNameW(path.c_str()), L"$R", 2) != 0 || _wcsicmp(PathFindFileNameW(grandParent.c_str()), L"$RECYCLE.BIN") != 0)
-        return false;
-    // Only the real bin at the root of its drive or mounted volume, not a copy of a bin folder elsewhere (review 2026-10-28).
-    std::wstring binParent = grandParent;
-    PathRemoveFileSpecW(binParent.data());
-    binParent.resize(wcslen(binParent.c_str()));
-    if (!binParent.empty() && binParent.back() != L'\\')
-        binParent += L'\\';
-    return PathIsRootW(binParent.c_str()) || _wcsicmp(VolumeOf(grandParent).c_str(), binParent.c_str()) == 0;
-}
-
 bool IsVolumeRoot(const std::wstring& path)
 {
     std::wstring withSlash = path.back() == L'\\' ? path : path + L"\\";
@@ -679,11 +709,11 @@ UINT DecideDelete(HWND window, UINT flags, const wchar_t* source, DWORD attribut
     // flags nor the time, review 2026-10-28). Such a folder is then deleted by Explorer itself, slower but never wrong.
     bool recycling = (flags & FOF_ALLOWUNDO) != 0;
     bool folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
-    // Inside the Recycle Bin only whole items, never something within one.
+    // Recycle Bin deletes (emptying or deleting inside the bin) stay with Explorer so files and folders do not split
+    // across two engines; "Empty Recycle Bin with Nax-Copy" empties the whole bin in one Nax-Copy job.
     bool inRecycleBin = StrStrIW(path.c_str(), L"\\$Recycle.Bin\\") != nullptr;
-    bool binItem = inRecycleBin && above.empty() && IsRecycleBinItem(path);
     if (recycling || !folder || !IntegrationEnabled() || !RegistrySwitch(L"DeleteIntegration") || AppPath().empty()
-        || OperationFailed(operation) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || (inRecycleBin && !binItem))
+        || OperationFailed(operation) || !IsLocalExistingPath(path) || IsVolumeRoot(path) || inRecycleBin)
     {
         Keep(operation, path);
         Log(L"delete left to Explorer: \"%s\" flags=0x%X recycling=%d window=%p above=\"%s\"", path.c_str(), flags, recycling, window, above.c_str());
@@ -789,27 +819,33 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP QueryContextMenu(HMENU menu, UINT index, UINT firstCommand, UINT, UINT) override
+    IFACEMETHODIMP QueryContextMenu(HMENU menu, UINT index, UINT firstCommand, UINT lastCommand, UINT flags) override
     {
-        if (!m_eligible)
+        if (!m_eligible || lastCommand < firstCommand + 1)
             return MAKE_HRESULT(SEVERITY_SUCCESS, FACILITY_NULL, 0);
 
         UINT defaultCommand = GetMenuDefaultItem(menu, FALSE, 0);
-        if (defaultCommand != CommandCopy && defaultCommand != CommandMove)
+        bool copyOrMoveDefault = defaultCommand == CommandCopy || defaultCommand == CommandMove;
+        if (!copyOrMoveDefault && (flags & CMF_DEFAULTONLY) != 0)
         {
             Log(L"QueryContextMenu: default %u is neither copy nor move", defaultCommand);
             return MAKE_HRESULT(SEVERITY_SUCCESS, FACILITY_NULL, 0); // e.g. Alt+drag = create shortcut
         }
 
         // A move within one volume is an instant rename; Explorer does that best (and keeps Ctrl+Z).
-        bool takeDefault = true;
+        bool takeDefault = copyOrMoveDefault;
         if (defaultCommand == CommandMove)
         {
             std::wstring destinationVolume = VolumeOf(m_destination);
-            bool allSameVolume = true;
+            bool allKnown = !destinationVolume.empty();
+            bool crossesVolumes = false;
             for (const auto& source : m_sources)
-                allSameVolume = allSameVolume && _wcsicmp(VolumeOf(source).c_str(), destinationVolume.c_str()) == 0;
-            takeDefault = !allSameVolume;
+            {
+                auto sourceVolume = VolumeOf(source);
+                allKnown = allKnown && !sourceVolume.empty();
+                crossesVolumes = crossesVolumes || _wcsicmp(sourceVolume.c_str(), destinationVolume.c_str()) != 0;
+            }
+            takeDefault = allKnown && crossesVolumes;
         }
 
         bool german = GermanUi();
@@ -889,6 +925,16 @@ DWORD WINAPI RunDeleteCommand(void* parameter)
     FreeLibraryAndExitThread(g_module, 0);
 }
 
+DWORD WINAPI RunDeleteUnsupported(void*)
+{
+    MessageBoxW(nullptr,
+                GermanUi() ? L"„Mit Nax-Copy löschen“ unterstützt nur Dateien und Ordner auf lokalen Laufwerken. Es wurde nichts gelöscht."
+                           : L"\"Delete with Nax-Copy\" only supports files and folders on local drives. Nothing was deleted.",
+                L"Nax-Copy", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    InterlockedDecrement(&g_objects);
+    FreeLibraryAndExitThread(g_module, 0);
+}
+
 class DeleteCommand final : public IExecuteCommand, public IObjectWithSelection
 {
     LONG m_refs = 1;
@@ -956,6 +1002,23 @@ public:
         if (work->paths.empty())
         {
             delete work;
+            if (count > 0)
+            {
+                HMODULE self = nullptr;
+                GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&RunDeleteUnsupported), &self);
+                InterlockedIncrement(&g_objects);
+                HANDLE thread = CreateThread(nullptr, 0, RunDeleteUnsupported, nullptr, 0, nullptr);
+                if (thread)
+                {
+                    CloseHandle(thread);
+                }
+                else
+                {
+                    InterlockedDecrement(&g_objects);
+                    if (self)
+                        FreeLibrary(self);
+                }
+            }
             return S_OK;
         }
         // Explorer waits for Execute; the hand-off (and starting Nax-Copy.exe) runs on its own thread.
@@ -990,7 +1053,71 @@ public:
     }
 };
 
-enum class FactoryKind { Handler, DeleteHook, DeleteCommand };
+// "Empty Recycle Bin with Nax-Copy": deletes both files and folders across all local Recycle Bins after confirming.
+DWORD WINAPI RunEmptyRecycleBinCommand(void*)
+{
+    if (!HandOff(ModeEmptyRecycleBin, L"", {}))
+    {
+        MessageBoxW(nullptr,
+                    GermanUi() ? L"Nax-Copy konnte nicht erreicht werden. Es wurde nichts gelöscht."
+                               : L"Nax-Copy could not be reached. Nothing was deleted.",
+                    L"Nax-Copy", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    }
+    InterlockedDecrement(&g_objects);
+    FreeLibraryAndExitThread(g_module, 0);
+}
+
+class EmptyRecycleBinCommand final : public IExecuteCommand
+{
+    LONG m_refs = 1;
+
+public:
+    EmptyRecycleBinCommand() { InterlockedIncrement(&g_objects); }
+    ~EmptyRecycleBinCommand() { InterlockedDecrement(&g_objects); }
+
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        static const QITAB table[] = {
+            QITABENT(EmptyRecycleBinCommand, IExecuteCommand),
+            {nullptr, 0},
+        };
+        return QISearch(this, table, riid, ppv);
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_refs); }
+    IFACEMETHODIMP_(ULONG) Release() override
+    {
+        LONG refs = InterlockedDecrement(&m_refs);
+        if (refs == 0)
+            delete this;
+        return refs;
+    }
+
+    IFACEMETHODIMP SetKeyState(DWORD) override { return S_OK; }
+    IFACEMETHODIMP SetParameters(LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP SetPosition(POINT) override { return S_OK; }
+    IFACEMETHODIMP SetShowWindow(int) override { return S_OK; }
+    IFACEMETHODIMP SetNoShowUI(BOOL) override { return S_OK; }
+    IFACEMETHODIMP SetDirectory(LPCWSTR) override { return S_OK; }
+
+    IFACEMETHODIMP Execute() override
+    {
+        HMODULE self = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&RunEmptyRecycleBinCommand), &self);
+        InterlockedIncrement(&g_objects);
+        HANDLE thread = CreateThread(nullptr, 0, RunEmptyRecycleBinCommand, nullptr, 0, nullptr);
+        if (thread)
+        {
+            CloseHandle(thread);
+            return S_OK;
+        }
+        InterlockedDecrement(&g_objects);
+        if (self)
+            FreeLibrary(self);
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+};
+
+enum class FactoryKind { Handler, DeleteHook, DeleteCommand, EmptyRecycleBin };
 
 class Factory final : public IClassFactory
 {
@@ -1030,6 +1157,15 @@ public:
             command->Release();
             return hr;
         }
+        if (m_kind == FactoryKind::EmptyRecycleBin)
+        {
+            auto command = new (std::nothrow) EmptyRecycleBinCommand();
+            if (!command)
+                return E_OUTOFMEMORY;
+            HRESULT hr = command->QueryInterface(riid, ppv);
+            command->Release();
+            return hr;
+        }
         auto handler = new (std::nothrow) Handler();
         if (!handler)
             return E_OUTOFMEMORY;
@@ -1047,6 +1183,7 @@ public:
 static Factory g_handlerFactory(FactoryKind::Handler);
 static Factory g_deleteHookFactory(FactoryKind::DeleteHook);
 static Factory g_deleteCommandFactory(FactoryKind::DeleteCommand);
+static Factory g_emptyRecycleBinFactory(FactoryKind::EmptyRecycleBin);
 
 BOOL APIENTRY DllMain(HINSTANCE module, DWORD reason, LPVOID)
 {
@@ -1067,6 +1204,8 @@ STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv)
         return g_deleteHookFactory.QueryInterface(riid, ppv);
     if (IsEqualCLSID(clsid, CLSID_NaxCopyDeleteCommand))
         return g_deleteCommandFactory.QueryInterface(riid, ppv);
+    if (IsEqualCLSID(clsid, CLSID_NaxCopyEmptyRecycleBin))
+        return g_emptyRecycleBinFactory.QueryInterface(riid, ppv);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 

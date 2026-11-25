@@ -1,4 +1,4 @@
-<#
+﻿<#
   Registers the development build of the Nax-Copy Explorer handler for the current user (HKCU). The installer registers the release build in HKLM.
   The DLL is copied to a timestamped file, because Explorer keeps a loaded DLL locked.
   -AppPath is what the handler starts when no Nax-Copy is listening. -Unregister removes everything again.
@@ -11,6 +11,8 @@ $hookClsid = '{5D2C8A3E-9B47-4E1F-A6D0-7C3B91E4F258}' # copy hook for permanent 
 $commandClsid = '{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}' # "Delete with Nax-Copy" context-menu verb, same DLL
 $classes = 'HKCU:\Software\Classes'
 $verb = "$classes\AllFilesystemObjects\shell\NaxCopy.Delete"
+$emptyVerb = "$classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\NaxCopy.Empty"
+$emptyBinClsid = '{8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}' # "Empty Recycle Bin with Nax-Copy" context-menu verb, same DLL
 $types = 'Directory', 'Drive', 'Folder'
 
 foreach ($type in $types) { Remove-Item "$classes\$type\shellex\DragDropHandlers\NaxCopy" -ErrorAction SilentlyContinue }
@@ -19,6 +21,8 @@ Remove-Item "$classes\Directory\shellex\CopyHookHandlers\NaxCopy" -ErrorAction S
 Remove-Item "$classes\CLSID\$hookClsid" -Recurse -ErrorAction SilentlyContinue
 Remove-Item $verb -Recurse -ErrorAction SilentlyContinue
 Remove-Item "$classes\CLSID\$commandClsid" -Recurse -ErrorAction SilentlyContinue
+Remove-Item $emptyVerb -Recurse -ErrorAction SilentlyContinue
+Remove-Item "$classes\CLSID\$emptyBinClsid" -Recurse -ErrorAction SilentlyContinue
 Remove-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -ErrorAction SilentlyContinue
 if ($Unregister) { 'Nax-Copy Explorer handler unregistered (HKCU).'; return }
 if (-not $AppPath -or -not (Test-Path $AppPath)) { throw "-AppPath must point to an existing executable." }
@@ -43,6 +47,12 @@ $verbKey.SetValue('MUIVerb', 'Mit Nax-Copy löschen (dev)')
 $verbKey.SetValue('MultiSelectModel', 'Player')
 $verbKey.SetValue('Icon', "$((Resolve-Path $AppPath).Path),0")
 (New-Item "$verb\command" -Force).SetValue('DelegateExecute', $commandClsid)
+New-Item "$classes\CLSID\$emptyBinClsid" -Force -Value 'Nax-Copy empty Recycle Bin command' | Out-Null
+(New-Item "$classes\CLSID\$emptyBinClsid\InprocServer32" -Force -Value $dll).SetValue('ThreadingModel', 'Apartment')
+$emptyVerbKey = New-Item $emptyVerb -Force
+$emptyVerbKey.SetValue('MUIVerb', 'Papierkorb mit Nax-Copy leeren (dev)')
+$emptyVerbKey.SetValue('Icon', "$((Resolve-Path $AppPath).Path),0")
+(New-Item "$emptyVerb\command" -Force).SetValue('DelegateExecute', $emptyBinClsid)
 if (-not (Test-Path 'HKCU:\Software\NaxCopy')) { New-Item 'HKCU:\Software\NaxCopy' | Out-Null } # never -Force: it wipes the key
 Set-ItemProperty 'HKCU:\Software\NaxCopy' -Name AppPath -Value (Resolve-Path $AppPath).Path
 "Registered $dll -> $AppPath"

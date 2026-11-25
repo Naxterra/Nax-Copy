@@ -115,10 +115,12 @@ public static class ScheduledSync
         var destination = NormalizePath(schedule.Destination);
         if (destination is null)
             return ScheduleProblem.NoDestination;
+        var resolvedSources = sources.Select(static source => ResolveNormalizedPath(source!)).ToList();
+        var resolvedDestination = ResolveNormalizedPath(destination);
         // A copy into its own source would grow with every run; one whose source is inside the copy would copy the copy.
-        if (sources.Any(source => CopyPlanner.IsSameOrInside(destination, source!)))
+        if (sources.Where((source, index) => CopyPlanner.IsSameOrInside(destination, source!) || CopyPlanner.IsSameOrInside(resolvedDestination, resolvedSources[index])).Any())
             return ScheduleProblem.DestinationInsideSource;
-        if (sources.Any(source => CopyPlanner.IsSameOrInside(source!, destination)))
+        if (sources.Where((source, index) => CopyPlanner.IsSameOrInside(source!, destination) || CopyPlanner.IsSameOrInside(resolvedSources[index], resolvedDestination)).Any())
             return ScheduleProblem.SourceInsideDestination;
         if (schedule.Days.Count == 0 || schedule.Days.Any(static day => !Enum.IsDefined(day)))
             return ScheduleProblem.NoDays;
@@ -129,7 +131,7 @@ public static class ScheduledSync
         // A source chosen twice, or inside another chosen folder, would be copied twice, once of them to a second place.
         for (var i = 0; i < sources.Count; i++)
             for (var j = 0; j < sources.Count; j++)
-                if (i != j && CopyPlanner.IsSameOrInside(sources[i]!, sources[j]!))
+                if (i != j && (CopyPlanner.IsSameOrInside(sources[i]!, sources[j]!) || CopyPlanner.IsSameOrInside(resolvedSources[i], resolvedSources[j])))
                     return ScheduleProblem.SourceInsideSource;
         // Several sources go into the destination under their names, so two of the same name would land in one place
         // and the second would overwrite the first's files.
@@ -160,6 +162,9 @@ public static class ScheduledSync
         }
     }
 
+    private static string ResolveNormalizedPath(string path) =>
+        Path.TrimEndingDirectorySeparator(FileIdentity.ResolvedPath(path));
+
     /// <summary>
     /// A single folder becomes the destination's copy: its files and subfolders go straight into it, not into a
     /// subfolder with the folder's name (the owner's request of 2026-10-30, as robocopy does it). Several sources each
@@ -182,7 +187,11 @@ public static class ScheduledSync
     public const string RemoveAllSwitch = "--remove-schedules";
     private const string TaskPrefix = "Nax-Copy Sync ";
 
-    public static string TaskName(SyncSchedule schedule) => TaskPrefix + schedule.Id;
+    private static bool IsTaskId(string? id) => id is { Length: 32 } && id.All(char.IsAsciiHexDigit);
+
+    public static string TaskName(SyncSchedule schedule) => IsTaskId(schedule.Id)
+        ? TaskPrefix + schedule.Id
+        : throw new ArgumentException("A sync schedule ID must contain 32 hexadecimal digits.", nameof(schedule));
 
     /// <summary>
     /// The task for the Windows Task Scheduler: this user only, without administrator rights, only while the user is
@@ -224,6 +233,7 @@ public static class ScheduledSync
     /// <summary>Creates or replaces the schedule's task. Null when it worked, else schtasks' message.</summary>
     public static string? Register(SyncSchedule schedule, string exePath)
     {
+        if (!IsTaskId(schedule.Id)) return "The sync schedule ID is invalid.";
         var file = Path.Combine(Path.GetTempPath(), $"naxcopy-task-{Guid.NewGuid():N}.xml");
         try
         {
@@ -246,6 +256,7 @@ public static class ScheduledSync
     /// <summary>Removes the schedule's task. Null when it is gone (or was never there), else schtasks' message.</summary>
     public static string? Unregister(SyncSchedule schedule)
     {
+        if (!IsTaskId(schedule.Id)) return "The sync schedule ID is invalid.";
         var error = RunSchtasks(["/Delete", "/TN", TaskName(schedule), "/F"]);
         return error is null || RunSchtasks(["/Query", "/TN", TaskName(schedule)]) is not null ? null : error;
     }
@@ -259,7 +270,7 @@ public static class ScheduledSync
         foreach (var line in output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var name = line.Split(',')[0].Trim().Trim('"').TrimStart('\\');
-            if (name.StartsWith(TaskPrefix, StringComparison.Ordinal) && name.Length == TaskPrefix.Length + 32 && name[TaskPrefix.Length..].All(char.IsAsciiHexDigit))
+            if (name.StartsWith(TaskPrefix, StringComparison.Ordinal) && IsTaskId(name[TaskPrefix.Length..]))
                 RunSchtasks(["/Delete", "/TN", name, "/F"]);
         }
     }
@@ -267,12 +278,15 @@ public static class ScheduledSync
     /// <summary>Null when schtasks succeeded, else its output (in the Windows language).</summary>
     private static string? RunSchtasks(IEnumerable<string> arguments, StringBuilder? output = null)
     {
+        var encoding = OemEncoding();
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = encoding,
+            StandardErrorEncoding = encoding,
         };
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
@@ -293,6 +307,19 @@ public static class ScheduledSync
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             return ex.Message;
+        }
+    }
+
+    private static Encoding OemEncoding()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        try
+        {
+            return Encoding.GetEncoding((int)Native.Win32.GetOEMCP());
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return Encoding.UTF8;
         }
     }
 }

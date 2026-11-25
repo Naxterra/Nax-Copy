@@ -9,6 +9,7 @@
   <String Id="MainFeatureTitle" Value="Nax-Copy" />
   <String Id="ShortcutDescription" Value="Copy jobs and settings" />
   <String Id="DeleteVerb" Value="Delete with Nax-Copy" />
+  <String Id="EmptyRecycleBinVerb" Value="Empty Recycle Bin with Nax-Copy" />
   <String Id="ArpComments" Value="Takes over copy, paste and drag in Explorer and copies many small files quickly." />
   <String Id="PendingRestart" Value="Please restart Windows first: the previous uninstall of Nax-Copy finishes only at the next restart and would otherwise delete the newly installed Explorer extension." />
 </WixLocalization>

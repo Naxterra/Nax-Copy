@@ -22,6 +22,7 @@ public static class FailureText
             FailureKind.IntoItself => L.Get("FailIntoItself"),
             FailureKind.SourceGone => L.Get("FailSourceGone"),
             FailureKind.FolderReplacesFile => L.Get("FailFolderReplacesFile"),
+            FailureKind.FileReplacesFolder => L.Get("FailFileReplacesFolder"),
             FailureKind.FolderLeftByExplorer when long.TryParse(failure.Detail, NumberStyles.Integer, CultureInfo.InvariantCulture, out var left)
                 => L.Format("FailFolderLeft", left.ToString("N0", CultureInfo.CurrentCulture)),
             FailureKind.BinRecordLeft => L.Format("FailBinRecord", detail),

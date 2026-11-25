@@ -1,0 +1,10 @@
+* text=auto eol=crlf
+*.png binary
+*.ico binary
+*.msi binary
+*.dll binary
+*.exe binary
+*.lib binary
+*.res binary
+*.xbf binary
+*.pri binary

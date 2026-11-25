@@ -58,13 +58,45 @@ public sealed class CopyPlan
         var failureList = failures.ToList();
         var failed = new HashSet<string>(failureList.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
         var retry = new CopyPlan { Mode = original.Mode, Destination = original.Destination, ExcludedFolderNames = original.ExcludedFolderNames };
-        retry.Directories.AddRange(original.Directories);
-        retry.Files.AddRange(original.Files.Where(f => failed.Contains(f.Source)));
+        var noSpace = failureList.Any(static f => f.Kind == FailureKind.NoSpace);
+        if (noSpace)
+        {
+            retry.Directories.AddRange(original.Directories);
+            retry.Files.AddRange(original.Files);
+        }
+        else
+        {
+            retry.Files.AddRange(original.Files.Where(f => failed.Contains(f.Source)));
+        }
+
         var planned = new HashSet<string>(original.Files.Select(static f => f.Source), StringComparer.OrdinalIgnoreCase);
         // Read errors carry a Windows error code; "into itself" and refused links don't, and are not retried.
-        foreach (var folder in failureList.Where(f => f.ErrorCode != 0 && f.Source.Length > 0 && f.Target.Length > 0
-                     && !planned.Contains(f.Source) && Directory.Exists(f.Source) && !CopyPlanner.IsSameOrInside(original.Destination, f.Source)))
-            CopyPlanner.AddFolder(retry, folder.Source, folder.Target);
+        var retryProblems = failureList.Where(f => f.ErrorCode != 0 && f.Source.Length > 0 && f.Kind != FailureKind.SourceFolderLeft
+            && !planned.Contains(f.Source) && !CopyPlanner.IsSameOrInside(original.Destination, f.Source)).ToList();
+
+        if (!noSpace)
+        {
+            var neededTargets = retry.Files.Select(static f => f.Target)
+                .Concat(retryProblems.Select(f => f.Target.Length > 0 ? f.Target : Path.Combine(original.Destination, CopyPlanner.ItemName(f.Source))))
+                .ToList();
+            foreach (var directory in original.Directories)
+            {
+                if (neededTargets.Any(target => CopyPlanner.IsSameOrInside(target, directory.Target)))
+                    retry.Directories.Add(directory);
+            }
+        }
+
+        foreach (var failure in retryProblems)
+        {
+            var target = failure.Target.Length > 0 ? failure.Target : Path.Combine(original.Destination, CopyPlanner.ItemName(failure.Source));
+            if (Directory.Exists(failure.Source))
+                CopyPlanner.AddFolder(retry, failure.Source, target);
+            else if (File.Exists(failure.Source))
+                CopyPlanner.AddFile(retry, failure.Source, target);
+            else
+                retry.Problems.Add(CopyPlanner.DescribeMissingOrInaccessible(failure.Source, target));
+        }
+
         var unique = retry.Files.DistinctBy(static f => f.Source, StringComparer.OrdinalIgnoreCase).ToList();
         retry.Files.Clear();
         retry.Files.AddRange(unique);
@@ -107,6 +139,7 @@ public static class CopyPlanner
         // Rename or copy is decided per item: a move from C: and D: to D: renames the D: items and copies the C: ones.
         // Items of one selection share their folder, so the volume lookup is done once per folder.
         var sameVolumeByFolder = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var retrySources = request.RetrySources.Where(static s => !PathNames.IsDriveRelative(s)).Select(Normalize).ToList();
 
         foreach (var rawSource in request.Sources)
         {
@@ -117,22 +150,24 @@ public static class CopyPlanner
                 continue;
             }
             var source = Normalize(rawSource);
+            if (retrySources.Count > 0 && !retrySources.Any(r => IsSameOrInside(r, source) || IsSameOrInside(source, r)))
+                continue;
             var folderKey = Path.GetDirectoryName(source) ?? source;
             if (request.Mode == CopyMode.Move && !sameVolumeByFolder.ContainsKey(folderKey))
                 sameVolumeByFolder[folderKey] = VolumeProbe.SameVolume(source, destinationAncestor);
             var rename = request.Mode == CopyMode.Move && sameVolumeByFolder[folderKey];
             var info = new DirectoryInfo(source);
             var isDirectory = info.Exists;
-            if (!isDirectory && !File.Exists(source))
-            {
-                plan.Problems.Add(new ItemFailure(source, "", "The source no longer exists.", 2, Kind: FailureKind.SourceGone));
-                continue;
-            }
-
             var name = ItemName(source);
             // A folder's contents straight into the destination, or the folder itself under its own name.
             var contentsOnly = request.ContentsOnly && isDirectory;
             var target = contentsOnly ? destination : Path.Combine(destination, name);
+            if (!isDirectory && !File.Exists(source))
+            {
+                plan.Problems.Add(DescribeMissingOrInaccessible(source, target));
+                continue;
+            }
+
             var resolvedSource = FileIdentity.FinalPath(source) ?? source;
             var resolvedTarget = contentsOnly ? resolvedDestination : Path.Combine(resolvedDestination, name);
 
@@ -152,7 +187,7 @@ public static class CopyPlanner
             // A selected junction or directory symlink: a copy follows it (what Explorer does, and the user picked it),
             // but a move other than a plain rename would copy its target's files and then delete them through the link.
             if (isDirectory && request.Mode == CopyMode.Move && (info.Attributes & FileAttributes.ReparsePoint) != 0
-                && info.LinkTarget is { } linkTarget && !(rename && !Directory.Exists(target)))
+                && DirectoryLinkTargetOf(source) is { } linkTarget && !(rename && !Directory.Exists(target)))
             {
                 plan.Problems.Add(new ItemFailure(source, target,
                     $"{source} is a link to {linkTarget}. Links are only moved within one drive; nothing was copied or deleted.", 0,
@@ -160,23 +195,28 @@ public static class CopyPlanner
                 continue;
             }
 
-            if (rename && !(isDirectory && Directory.Exists(target)))
+            if (isDirectory && rename && !Directory.Exists(target) && (retrySources.Count == 0 || retrySources.Any(r => IsSameOrInside(source, r))))
             {
-                // Cheapest possible move: one rename for the whole item. Existing target files go through conflict handling.
-                plan.Files.Add(new PlannedFile(source, target, isDirectory ? 0 : new FileInfo(source).Length,
-                    isDirectory ? info.LastWriteTimeUtc : File.GetLastWriteTimeUtc(source), Rename: true, IsDirectory: isDirectory));
+                plan.Files.Add(new PlannedFile(source, target, 0, info.LastWriteTimeUtc, Rename: true, IsDirectory: true));
                 continue;
             }
 
             if (!isDirectory)
             {
-                var file = new FileInfo(source);
-                plan.Files.Add(new PlannedFile(source, target, file.Length, file.LastWriteTimeUtc, Rename: rename, CreationUtc: file.CreationTimeUtc));
+                try
+                {
+                    var file = new FileInfo(source);
+                    plan.Files.Add(new PlannedFile(source, target, file.Length, file.LastWriteTimeUtc, Rename: rename, CreationUtc: file.CreationTimeUtc));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    plan.Problems.Add(new ItemFailure(source, target, ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
+                }
                 continue;
             }
 
             var firstDirectory = plan.Directories.Count;
-            Walk(plan, info, target, rename, cancellationToken);
+            Walk(plan, info, target, rename, retrySources, cancellationToken);
             if (contentsOnly && plan.Directories.Count > firstDirectory)
                 plan.Directories[firstDirectory] = plan.Directories[firstDirectory] with { KeepTarget = true }; // the walk's root is the destination itself
         }
@@ -184,19 +224,50 @@ public static class CopyPlanner
         return plan;
     }
 
+    /// <summary>Adds a single file, as planning does (used to retry a top-level file that couldn't be read during planning).</summary>
+    internal static void AddFile(CopyPlan plan, string source, string target)
+    {
+        var rename = plan.Mode == CopyMode.Move && VolumeProbe.SameVolume(source, ExistingAncestor(plan.Destination));
+        try
+        {
+            var file = new FileInfo(source);
+            plan.Files.Add(new PlannedFile(source, target, file.Length, file.LastWriteTimeUtc, Rename: rename, CreationUtc: file.CreationTimeUtc));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            plan.Problems.Add(new ItemFailure(source, target, ex.Message, ex.HResult & 0xFFFF, Detail: ItemFailure.SystemText(ex)));
+        }
+    }
+
+    internal static ItemFailure DescribeMissingOrInaccessible(string source, string target)
+    {
+        using var handle = Native.Win32.CreateFile(Native.Win32.Extended(source), Native.Win32.FileReadAttributes, Native.Win32.ShareAll, 0,
+            Native.Win32.OpenExisting, Native.Win32.FlagBackupSemantics | Native.Win32.FlagOpenReparsePoint, 0);
+        if (handle.IsInvalid)
+        {
+            var error = System.Runtime.InteropServices.Marshal.GetLastPInvokeError();
+            if (error is not (0 or Native.Win32.ErrorFileNotFound or Native.Win32.ErrorPathNotFound))
+            {
+                var systemText = ItemFailure.SystemText(error);
+                return new ItemFailure(source, target, systemText, error, Detail: systemText);
+            }
+        }
+        return new ItemFailure(source, target, "The source no longer exists.", Native.Win32.ErrorFileNotFound, Kind: FailureKind.SourceGone);
+    }
+
     /// <summary>Adds a folder and everything below it, as planning does (used to read a folder again on retry).</summary>
     internal static void AddFolder(CopyPlan plan, string source, string target)
     {
         var rename = plan.Mode == CopyMode.Move && VolumeProbe.SameVolume(source, ExistingAncestor(plan.Destination));
         var firstDirectory = plan.Directories.Count;
-        Walk(plan, new DirectoryInfo(source), target, rename, CancellationToken.None);
+        Walk(plan, new DirectoryInfo(source), target, rename, [], CancellationToken.None);
         // Only a contents-only copy's root has the destination itself as its target. Read again on retry, it must
         // still keep the destination's own attributes (review 2026-10-30).
         if (plan.Directories.Count > firstDirectory && string.Equals(target, plan.Destination, StringComparison.OrdinalIgnoreCase))
             plan.Directories[firstDirectory] = plan.Directories[firstDirectory] with { KeepTarget = true };
     }
 
-    private static void Walk(CopyPlan plan, DirectoryInfo root, string rootTarget, bool rename, CancellationToken cancellationToken)
+    private static void Walk(CopyPlan plan, DirectoryInfo root, string rootTarget, bool rename, IReadOnlyList<string> retrySources, CancellationToken cancellationToken)
     {
         var pending = new Stack<(string Source, string Target, FileAttributes Attributes, DateTime Created, DateTime Modified)>();
         pending.Push((root.FullName, rootTarget, root.Attributes, root.CreationTimeUtc, root.LastWriteTimeUtc));
@@ -206,6 +277,8 @@ public static class CopyPlanner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (source, target, attributes, created, modified) = pending.Pop();
+            if (retrySources.Count > 0 && !retrySources.Any(r => IsSameOrInside(source, r) || IsSameOrInside(r, source)))
+                continue;
             plan.Directories.Add(new PlannedDirectory(source, target, attributes, created, modified));
             visited.Add(source);
 
@@ -228,6 +301,8 @@ public static class CopyPlanner
                 var entryTarget = Path.Combine(target, entry.Name);
                 if (!entry.IsDirectory)
                 {
+                    if (retrySources.Count > 0 && !retrySources.Any(r => IsSameOrInside(entry.Path, r)))
+                        continue;
                     // A file symbolic link inside a folder is not followed either: CopyFile2 would copy what it points
                     // to, which can be outside the selection (review 2026-10-28). Cloud and deduplicated files are
                     // reparse points too, but they have no link target and are copied normally.
@@ -246,7 +321,10 @@ public static class CopyPlanner
                 if (IsExcluded(plan.ExcludedFolderNames, entry.Name))
                     continue;
 
-                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && new DirectoryInfo(entry.Path).LinkTarget is { } linkTarget)
+                if (retrySources.Count > 0 && !retrySources.Any(r => IsSameOrInside(entry.Path, r) || IsSameOrInside(r, entry.Path)))
+                    continue;
+
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && DirectoryLinkTargetOf(entry.Path) is { } linkTarget)
                 {
                     // Junctions and directory symlinks are not followed (loops, content outside the selection). Cloud
                     // placeholders have no LinkTarget and are copied normally. A skipped link is a failure the card
@@ -274,6 +352,19 @@ public static class CopyPlanner
         try
         {
             return new FileInfo(path).LinkTarget;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return "?";
+        }
+    }
+
+    /// <summary>Where a directory junction or symbolic link points; null for a cloud placeholder. Unreadable counts as a link.</summary>
+    private static string? DirectoryLinkTargetOf(string path)
+    {
+        try
+        {
+            return new DirectoryInfo(path).LinkTarget;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

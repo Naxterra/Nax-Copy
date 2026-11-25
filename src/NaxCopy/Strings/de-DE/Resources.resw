@@ -39,8 +39,11 @@
   <data name="DoneSkipped" xml:space="preserve"><value>{0} übersprungen</value></data>
   <data name="DoneTime" xml:space="preserve"><value>{0} in {1} ({2}/s)</value></data>
   <data name="DoneVerified" xml:space="preserve"><value>{0} geprüft</value></data>
-  <data name="ElevationDeclined" xml:space="preserve"><value>Braucht Administratorrechte, die nicht erteilt wurden. Fehlgeschlagene„Fehlgeschlagene wiederholen“ fragt erneut.</value></data>
+  <data name="ElevationDeclined" xml:space="preserve"><value>Braucht Administratorrechte, die nicht erteilt wurden. „Fehlgeschlagene wiederholen“ fragt erneut.</value></data>
   <data name="ElevationFailed" xml:space="preserve"><value>Braucht Administratorrechte, aber Nax-Copy konnte nicht mit Administratorrechten gestartet werden: {0}</value></data>
+  <data name="EmptyBinConfirmButton" xml:space="preserve"><value>Papierkorb leeren</value></data>
+  <data name="EmptyBinConfirmTitle" xml:space="preserve"><value>Papierkorb leeren ({0} Elemente)?</value></data>
+  <data name="EmptyBinConfirmTitleOne" xml:space="preserve"><value>Papierkorb leeren ({0} Element)?</value></data>
   <data name="EmptyIntegrationOff" xml:space="preserve"><value>Die Übernahme im Explorer ist in den Einstellungen ausgeschaltet; der Explorer kopiert wie gewohnt.</value></data>
   <data name="EmptyIntegrationOn" xml:space="preserve"><value>Kopieren, Ausschneiden, Einfügen, Ziehen und endgültig Löschen (Umschalt+Entf) im Explorer wie gewohnt. Nax-Copy übernimmt, und der Auftrag erscheint hier. Verschieben innerhalb eines Laufwerks und Löschen in den Papierkorb bleiben beim Explorer, weil sie sofort gehen.</value></data>
   <data name="EmptyNoIntegration" xml:space="preserve"><value>Die Explorer-Integration ist nicht installiert. Installieren Sie Nax-Copy neu, damit es Kopieren und Einfügen übernimmt.</value></data>
@@ -50,6 +53,7 @@
   <data name="ErrorsTitleOne" xml:space="preserve"><value>{0} Fehler</value></data>
   <data name="FailBinRecord" xml:space="preserve"><value>Der Papierkorb-Eintrag konnte nicht entfernt werden: {0}</value></data>
   <data name="FailDriveRoot" xml:space="preserve"><value>Der Stammordner eines Laufwerks wird nie gelöscht.</value></data>
+  <data name="FailFileReplacesFolder" xml:space="preserve"><value>Eine Datei kann keinen vorhandenen Ordner ersetzen.</value></data>
   <data name="FailFolderChanged" xml:space="preserve"><value>Dieser Ordner wurde nach der Planung ersetzt (zum Beispiel durch eine Verknüpfung), deshalb wurde sein Inhalt nicht gelöscht.</value></data>
   <data name="FailFolderLeft" xml:space="preserve"><value>Der Ordner wurde nicht entfernt, weil er noch {0} Elemente enthält, die der Explorer nicht gelöscht hat.</value></data>
   <data name="FailFolderReplacesFile" xml:space="preserve"><value>Ein Ordner kann keine vorhandene Datei ersetzen.</value></data>
@@ -94,6 +98,7 @@
   <data name="ProgressSpeedBytes" xml:space="preserve"><value>{0}/s</value></data>
   <data name="ProgressVerifying" xml:space="preserve"><value>Prüfe Kopie: {0} von {1}</value></data>
   <data name="ProgressVerifyingPercent" xml:space="preserve"><value>prüfe Kopie: {0}</value></data>
+  <data name="RecycleBinAlreadyEmpty" xml:space="preserve"><value>Der Papierkorb ist bereits leer.</value></data>
   <data name="RemoveJobButton.Content" xml:space="preserve"><value>Aus Liste entfernen</value></data>
   <data name="RemoveJobButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Nimmt den Auftrag aus der Liste. Die kopierten Dateien bleiben erhalten.</value></data>
   <data name="Resume" xml:space="preserve"><value>Fortsetzen</value></data>
@@ -148,7 +153,7 @@
   <data name="SettingsClose.Header" xml:space="preserve"><value>Fenster schließen, wenn alle Aufträge fehlerfrei fertig sind</value></data>
   <data name="SettingsConflict.Header" xml:space="preserve"><value>Wenn eine Datei bereits existiert</value></data>
   <data name="SettingsDelete.Header" xml:space="preserve"><value>Endgültiges Löschen von Ordnern im Explorer übernehmen</value></data>
-  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf und Leeren des Papierkorbs. Löschen in den Papierkorb bleibt beim Explorer, ebenso Ordner, die zu groß für den Papierkorb sind. Gilt sofort.</value></data>
+  <data name="SettingsDeleteHint.Text" xml:space="preserve"><value>Umschalt+Entf im Explorer. Löschen in den Papierkorb, dessen Leeren und Ordner, die zu groß für ihn sind, bleiben beim Explorer (oder am Papierkorb „Papierkorb mit Nax-Copy leeren“ wählen). Gilt sofort.</value></data>
   <data name="SettingsDialog.CloseButtonText" xml:space="preserve"><value>Abbrechen</value></data>
   <data name="SettingsDialog.PrimaryButtonText" xml:space="preserve"><value>Speichern</value></data>
   <data name="SettingsDialog.Title" xml:space="preserve"><value>Einstellungen</value></data>
@@ -171,6 +176,7 @@
   <data name="SettingsLanguage.Header" xml:space="preserve"><value>Sprache</value></data>
   <data name="SettingsLanguageHint.Text" xml:space="preserve"><value>Wird beim nächsten Start von Nax-Copy übernommen.</value></data>
   <data name="SettingsQueue.Header" xml:space="preserve"><value>Aufträge auf demselben Laufwerk nacheinander ausführen</value></data>
+  <data name="SettingsSaveFailed" xml:space="preserve"><value>Die Einstellungen konnten nicht gespeichert werden: {0}</value></data>
   <data name="SettingsVerify.Header" xml:space="preserve"><value>Kopien prüfen (liest alles zweimal)</value></data>
   <data name="SettingsVerifyHint.Text" xml:space="preserve"><value>Vergleicht eine Prüfsumme jeder Datei mit ihrer Kopie, direkt vom Datenträger gelesen. Verschieben auf ein anderes Laufwerk wird immer geprüft, bevor das Original gelöscht wird.</value></data>
   <data name="ShowErrorsButton.Content" xml:space="preserve"><value>Fehler anzeigen</value></data>

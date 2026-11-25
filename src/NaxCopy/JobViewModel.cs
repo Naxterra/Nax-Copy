@@ -49,8 +49,14 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
             var from = Job.Request.Destination.Length > 0
                 ? Job.Request.Destination
                 : Path.GetDirectoryName(first.TrimEnd('\\')) ?? first;
-            if (first.Length > 0 && CopyJob.RecycleBinRecord(first) is not null)
-                from = L.Format("FromRecycleBin", Path.GetPathRoot(first)?.TrimEnd('\\'));
+            if (first.Length > 0 && CopyJob.IsRecycleBinPath(first))
+            {
+                var drives = string.Join(", ", items.Where(CopyJob.IsRecycleBinPath)
+                    .Select(static item => Path.GetPathRoot(item)?.TrimEnd('\\'))
+                    .Where(static root => !string.IsNullOrEmpty(root))
+                    .Distinct(StringComparer.OrdinalIgnoreCase));
+                from = L.Format("FromRecycleBin", drives);
+            }
             Title = p.TotalFiles > 0
                 ? L.Plural("TitleDeleteCount", p.TotalFiles, N(p.TotalFiles), ByteFormat.Format(Job.Job.DeleteBytes), from)
                 : L.Plural("TitleDelete", items.Count, N(items.Count), from);
@@ -73,7 +79,7 @@ public sealed class JobViewModel(QueuedJob job) : INotifyPropertyChanged
         PauseText = L.Get(IsPaused ? "Resume" : "Pause");
         CanCancel = !IsFinished;
         CanStartNow = Job.IsWaiting;
-        CanRetry = IsFinished && (Job.NeedsElevation || result!.Failures.Any(static f => f.Source.Length > 0));
+        CanRetry = IsFinished && (Job.NeedsElevation || result!.Failures.Any(static f => f.Source.Length > 0 || f.Kind == FailureKind.NoSpace));
         CanOpenTarget = IsFinished && !isDelete;
         CurrentFile = p.CurrentFile ?? "";
 

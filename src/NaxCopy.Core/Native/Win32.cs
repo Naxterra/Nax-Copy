@@ -20,6 +20,19 @@ internal static unsafe partial class Win32
 
     // FILE_INFO_BY_HANDLE_CLASS.FileDispositionInfoEx and its flags (Windows 10 1809+, NTFS/ReFS).
     public const int FileDispositionInfoEx = 21;
+    public const int FileDispositionInfo = 4;
+    public const int FileBasicInfo = 0;
+    public const uint FileWriteAttributes = 0x0100;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FileBasicInformation
+    {
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public long ChangeTime;
+        public FileAttributes Attributes;
+    }
     public const uint FileDispositionDelete = 0x1;
     public const uint FileDispositionPosixSemantics = 0x2;
     public const uint FileDispositionIgnoreReadOnlyAttribute = 0x10;
@@ -83,6 +96,9 @@ internal static unsafe partial class Win32
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     public static partial Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string fileName, uint desiredAccess, uint shareMode, nint securityAttributes, uint creationDisposition, uint flagsAndAttributes, nint templateFile);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    public static partial Microsoft.Win32.SafeHandles.SafeFileHandle ReOpenFile(Microsoft.Win32.SafeHandles.SafeFileHandle file, uint desiredAccess, uint shareMode, uint flags);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -231,6 +247,12 @@ internal static unsafe partial class Win32
     [LibraryImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool OpenProcessToken(Microsoft.Win32.SafeHandles.SafeProcessHandle process, uint desiredAccess, out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial uint GetOEMCP();
+
+    [LibraryImport("shell32.dll")]
+    public static partial int SHUpdateRecycleBinIcon();
 
     /// <summary>Win32 error code carried by an HRESULT_FROM_WIN32 value, or the HRESULT itself.</summary>
     public static int Win32FromHResult(int hr) => (hr & 0xFFFF0000) == 0x80070000 ? hr & 0xFFFF : hr;

@@ -114,6 +114,20 @@
         <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{B6F0D3A1-7C2E-4F59-9A84-2E1D6C5B7F30}" Value="Nax-Copy delete command" Type="string" />
       </Component>
 
+      <!--
+        "Empty Recycle Bin with Nax-Copy": a context-menu verb on the Recycle Bin desktop/navigation item so emptying
+        the bin with Nax-Copy handles both files and folders in one job instead of splitting them across two engines.
+      -->
+      <Component Id="ExplorerEmptyRecycleBin" Directory="INSTALLFOLDER" Guid="{C4A8E172-6D3B-49F0-8B25-7E19D04C6A83}" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}" Value="Nax-Copy empty Recycle Bin command" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}\InprocServer32" Value="[INSTALLFOLDER]NaxCopyShell.dll" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}\InprocServer32" Name="ThreadingModel" Value="Apartment" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\NaxCopy.Empty" Name="MUIVerb" Value="!(loc.EmptyRecycleBinVerb)" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\NaxCopy.Empty" Name="Icon" Value="[INSTALLFOLDER]Nax-Copy.exe,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\NaxCopy.Empty\command" Name="DelegateExecute" Value="{8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" Name="{8A4E91C2-5D1B-47E8-9C63-1F28B74D90E5}" Value="Nax-Copy empty Recycle Bin command" Type="string" />
+      </Component>
+
       <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="{9A3C12EB-4A55-414F-AD71-B7A4D85F8D04}">
         <Shortcut
             Id="NaxCopyStartMenuShortcut"

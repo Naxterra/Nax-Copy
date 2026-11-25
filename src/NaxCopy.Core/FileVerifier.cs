@@ -39,14 +39,42 @@ public static unsafe class FileVerifier
         return sourceHash.GetAwaiter().GetResult() == targetHash;
     }
 
+    private static readonly int[] ShareRetryDelaysMs = [100, 250, 500, 1000];
+
     public static UInt128 Hash(string path, bool unbuffered, CancellationToken cancellationToken = default, Action<long>? progress = null)
     {
+        var extended = Native.Win32.Extended(Path.GetFullPath(path));
         var buffer = RentBuffer();
         try
         {
-            using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                FileOptions.SequentialScan | (unbuffered ? NoBuffering : FileOptions.None));
-            return Hash(handle, new Span<byte>((void*)buffer, BufferSize), cancellationToken, progress);
+            var useUnbuffered = unbuffered;
+            var shareAttempt = 0;
+            while (true)
+            {
+                long attemptReported = 0;
+                Action<long>? attemptProgress = progress is null ? null : n => { attemptReported += n; progress(n); };
+                try
+                {
+                    using var handle = File.OpenHandle(extended, FileMode.Open, FileAccess.Read, FileShare.Read,
+                        FileOptions.SequentialScan | (useUnbuffered ? NoBuffering : FileOptions.None));
+                    return Hash(handle, new Span<byte>((void*)buffer, BufferSize), cancellationToken, attemptProgress);
+                }
+                catch (IOException ex) when (useUnbuffered && (ex.HResult & 0xFFFF) is Native.Win32.ErrorInvalidParameter
+                    or Native.Win32.ErrorInvalidFunction or Native.Win32.ErrorNotSupported)
+                {
+                    if (attemptReported > 0)
+                        progress?.Invoke(-attemptReported);
+                    useUnbuffered = false;
+                }
+                catch (IOException ex) when ((ex.HResult & 0xFFFF) is Native.Win32.ErrorSharingViolation or Native.Win32.ErrorLockViolation
+                    && shareAttempt < ShareRetryDelaysMs.Length)
+                {
+                    if (attemptReported > 0)
+                        progress?.Invoke(-attemptReported);
+                    if (cancellationToken.WaitHandle.WaitOne(ShareRetryDelaysMs[shareAttempt++]))
+                        throw new OperationCanceledException(cancellationToken);
+                }
+            }
         }
         finally
         {

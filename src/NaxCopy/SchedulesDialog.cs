@@ -182,6 +182,11 @@ public sealed class SchedulesDialog
         _sourcePaths.Clear();
         _sourcePaths.AddRange(_editing.Sources);
         _pickedFiles.Clear();
+        foreach (var path in _editing.Sources)
+        {
+            if (File.Exists(path) && !Directory.Exists(path))
+                _pickedFiles.Add(path);
+        }
         _excluded.Text = string.Join("\r", _editing.ExcludedFolders);
         _destinationPath = _editing.Destination;
         _time.Time = _editing.Time.ToTimeSpan();
@@ -249,7 +254,8 @@ public sealed class SchedulesDialog
             }));
         }
         // Where the sources land, and at once when a second source doesn't fit a single folder's schedule.
-        var intoDestination = KeepsLayout ? ScheduledSync.IntoDestination(_editing!) : _sourcePaths.Count == 1 && !_pickedFiles.Contains(_sourcePaths[0]);
+        var singlePickedFile = _sourcePaths.Count == 1 && _pickedFiles.Contains(_sourcePaths[0]);
+        var intoDestination = KeepsLayout ? ScheduledSync.IntoDestination(_editing!) && !singlePickedFile : _sourcePaths.Count == 1 && !_pickedFiles.Contains(_sourcePaths[0]);
         _layout.Text = _sourcePaths.Count == 0 ? ""
             : intoDestination && _sourcePaths.Count > 1 ? L.Get("ScheduleProblemSingleFolderLayout")
             : intoDestination ? L.Get("ScheduleLayoutSingle")
@@ -323,8 +329,9 @@ public sealed class SchedulesDialog
         {
             // Stored, so the layout stays when sources are added or removed later (see KeepsLayout).
             var single = schedule.Sources.Count == 1 ? schedule.Sources[0] : null;
-            schedule.ContentsOnly = keepsLayout ? ScheduledSync.IntoDestination(_editing)
-                : single is not null && await Task.Run(() => Directory.Exists(single));
+            var singleIsDirectory = single is not null && await Task.Run(() => Directory.Exists(single));
+            var singleIsFile = single is not null && !singleIsDirectory && await Task.Run(() => File.Exists(single));
+            schedule.ContentsOnly = keepsLayout && !singleIsFile ? ScheduledSync.IntoDestination(_editing) : singleIsDirectory;
             if (ScheduledSync.Problem(schedule) is { } problem)
             {
                 ShowMessage(L.Get("ScheduleProblem" + problem));

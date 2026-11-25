@@ -22,7 +22,7 @@ public sealed class QueuedJob
     public CopyJob Job { get; }
     public IReadOnlyList<VolumeMedia> Volumes { get; }
     public DateTime Added { get; } = DateTime.Now;
-    public bool IsWaiting => Completion is null && !Cancellation.IsCancellationRequested;
+    public bool IsWaiting => Completion is null && !IsFinished;
     public bool IsFinished => Result is not null;
     public Task<CopyResult>? Completion { get; internal set; }
     public CopyResult? Result { get; internal set; }
@@ -37,8 +37,27 @@ public sealed class JobQueue
 {
     private readonly List<QueuedJob> _jobs = [];
     private readonly Lock _lock = new();
+    private bool _queuePerDisk = true;
 
-    public bool QueuePerDisk { get; set; } = true;
+    public bool QueuePerDisk
+    {
+        get
+        {
+            lock (_lock)
+                return _queuePerDisk;
+        }
+        set
+        {
+            bool turnedOff;
+            lock (_lock)
+            {
+                turnedOff = _queuePerDisk && !value;
+                _queuePerDisk = value;
+            }
+            if (turnedOff)
+                Pump();
+        }
+    }
 
     /// <summary>Raised on the worker/queue thread when a job is added, starts or finishes.</summary>
     public event Action<QueuedJob>? JobChanged;
@@ -119,7 +138,10 @@ public sealed class JobQueue
             return DeleteRetryRequest(finished) is { } request ? Add(request, new CopyJob(request, options), isRetry: true) : null;
         if (finished.Job.Plan is not { } plan || finished.Result is not { Failures.Count: > 0 } result)
             return null;
-        options.ReplaceableTargets = finished.Job.CreatedTargets;
+        var replaceable = finished.Job.CreatedTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (finished.Job.Options.ReplaceableTargets is { } earlier)
+            replaceable.UnionWith(earlier);
+        options.ReplaceableTargets = replaceable;
         var retryPlan = CopyPlan.ForRetry(plan, result.Failures);
         // What the earlier runs left and this retry doesn't touch again keeps its source folder for a known reason.
         retryPlan.LeftByEarlierRun.UnionWith(finished.Job.LeftSources);
@@ -141,6 +163,7 @@ public sealed class JobQueue
             Result = result,
             Completion = Task.FromResult(result),
         };
+        queued.Cancellation.Dispose();
         lock (_lock)
             _jobs.Add(queued);
         JobChanged?.Invoke(queued);
@@ -195,10 +218,14 @@ public sealed class JobQueue
         bool notStarted;
         lock (_lock)
         {
+            if (job.IsFinished) return;
             job.Cancellation.Cancel();
             notStarted = job.Completion is null;
             if (notStarted)
+            {
                 job.Result = new CopyResult(JobState.Cancelled, 0, 0, 0, 0, TimeSpan.Zero, [], []);
+                job.Cancellation.Dispose();
+            }
         }
         job.Job.Resume();
         if (notStarted)
@@ -243,9 +270,12 @@ public sealed class JobQueue
         job.Completion.ContinueWith(task =>
         {
             lock (_lock)
+            {
                 job.Result = task.IsCompletedSuccessfully ? task.Result
                     : task.IsCanceled ? new CopyResult(JobState.Cancelled, 0, 0, 0, 0, TimeSpan.Zero, [], [])
                     : new CopyResult(JobState.Failed, 0, 0, 0, 0, TimeSpan.Zero, [new ItemFailure("", "", task.Exception?.GetBaseException().Message ?? "Failed", 0)], []);
+                job.Cancellation.Dispose();
+            }
             JobChanged?.Invoke(job);
             Pump();
         }, TaskScheduler.Default);

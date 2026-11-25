@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace NaxCopy.Core;
 
@@ -14,14 +15,14 @@ public static unsafe class ElevatedJob
     public const string Switch = "--elevated";
 
     private sealed record Payload(CopyMode Mode, string Destination, List<string> Sources, List<string>? RemoveIfEmpty = null,
-        bool ContentsOnly = false, List<string>? ExcludedFolderNames = null);
+        bool ContentsOnly = false, List<string>? ExcludedFolderNames = null, List<string>? RetrySources = null, List<string>? ReplaceableTargets = null);
 
     /// <summary>Writes the job file and returns the arguments for the elevated process.</summary>
     public static IReadOnlyList<string> Prepare(CopyRequest request, string jobDirectory)
     {
         Directory.CreateDirectory(jobDirectory);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new Payload(request.Mode, request.Destination, [.. request.Sources], [.. request.RemoveIfEmpty],
-            request.ContentsOnly, [.. request.ExcludedFolderNames]));
+            request.ContentsOnly, [.. request.ExcludedFolderNames], [.. request.RetrySources], [.. request.ReplaceableTargets]));
         var file = Path.Combine(jobDirectory, $"{Guid.NewGuid():N}.json");
         File.WriteAllBytes(file, bytes);
         return [Switch, "--job", file, "--sha256", Convert.ToHexString(SHA256.HashData(bytes))];
@@ -50,7 +51,7 @@ public static unsafe class ElevatedJob
         try
         {
             file = Path.GetFullPath(list[jobIndex + 1]);
-            if (Path.GetDirectoryName(file) is not { } folder || !IsJobFolder(folder, jobDirectory) || !IsJobFileName(Path.GetFileName(file)))
+            if (Path.GetDirectoryName(file) is not { } folder || !IsJobFolder(folder, jobDirectory, compareFinal: true) || !IsJobFileName(Path.GetFileName(file)))
                 return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -67,10 +68,26 @@ public static unsafe class ElevatedJob
                 0x1 /* FILE_SHARE_READ */, 0, Native.Win32.OpenExisting, Native.Win32.FlagOpenReparsePoint, 0);
             if (handle.IsInvalid)
                 return null;
-            var info = new FileInfo(file);
-            if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0 || info.Length > 16 * 1024 * 1024)
+            uint* attributes = stackalloc uint[2];
+            if (!Native.Win32.GetFileInformationByHandleEx(handle, 9 /* FileAttributeTagInfo */, attributes, 2 * sizeof(uint)) ||
+                ((FileAttributes)attributes[0] & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                 return null;
-            bytes = new byte[info.Length];
+            var pathBuffer = new char[32_768];
+            string actualFinalPath;
+            fixed (char* path = pathBuffer)
+            {
+                uint length = Native.Win32.GetFinalPathNameByHandle(handle, path, (uint)pathBuffer.Length, 0);
+                if (length == 0 || length >= pathBuffer.Length)
+                    return null;
+                actualFinalPath = StripExtendedPrefix(new string(pathBuffer, 0, (int)length));
+            }
+            if (!string.Equals(Path.GetFileName(actualFinalPath), Path.GetFileName(file), StringComparison.OrdinalIgnoreCase)
+                || Path.GetDirectoryName(actualFinalPath) is not { } actualFolder
+                || !IsJobFolder(actualFolder, jobDirectory, compareFinal: true))
+                return null;
+            var size = RandomAccess.GetLength(handle);
+            if (size <= 0 || size > 16 * 1024 * 1024) return null;
+            bytes = new byte[size];
             var read = RandomAccess.Read(handle, bytes, 0);
             if (read != bytes.Length)
                 return null;
@@ -90,21 +107,30 @@ public static unsafe class ElevatedJob
             if (payload is null || !Enum.IsDefined(payload.Mode) || payload.Destination is null || payload.Sources is null)
                 return null;
             var destinationValid = payload.Mode == CopyMode.Delete
-                ? payload.Destination.Length == 0 || Path.IsPathFullyQualified(payload.Destination)
-                : Path.IsPathFullyQualified(payload.Destination);
+                ? payload.Destination.Length == 0 || (Path.IsPathFullyQualified(payload.Destination) && !PathNames.IsDriveRelative(payload.Destination))
+                : Path.IsPathFullyQualified(payload.Destination) && !PathNames.IsDriveRelative(payload.Destination);
             var removeIfEmpty = payload.RemoveIfEmpty ?? [];
             var excludedFolders = payload.ExcludedFolderNames ?? [];
+            var retrySources = payload.RetrySources ?? [];
+            var replaceableTargets = payload.ReplaceableTargets ?? [];
+            static bool IsValidFullPath(string? path) => path is not null && Path.IsPathFullyQualified(path) && !PathNames.IsDriveRelative(path);
             // A delete retry may consist only of folders to remove if empty (review 2026-10-28).
             return (payload.Sources.Count == 0 && !(payload.Mode == CopyMode.Delete && removeIfEmpty.Count > 0))
-                    || !destinationValid || !payload.Sources.All(static path => path is not null && Path.IsPathFullyQualified(path))
-                    || !removeIfEmpty.All(static path => path is not null && Path.IsPathFullyQualified(path)) || (removeIfEmpty.Count > 0 && payload.Mode != CopyMode.Delete)
+                    || !destinationValid || !payload.Sources.All(IsValidFullPath)
+                    || !removeIfEmpty.All(IsValidFullPath) || (removeIfEmpty.Count > 0 && payload.Mode != CopyMode.Delete)
                     || !excludedFolders.All(ScheduledSync.IsValidFolderPattern) || (excludedFolders.Count > 0 && payload.Mode != CopyMode.Copy)
+                    || !retrySources.All(IsValidFullPath) || (retrySources.Count > 0 && payload.Mode == CopyMode.Delete)
+                    || !retrySources.All(retrySource => payload.Sources.Any(source => CopyPlanner.IsSameOrInside(Path.TrimEndingDirectorySeparator(Path.GetFullPath(retrySource)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(source)))))
+                    || !replaceableTargets.All(IsValidFullPath) || (replaceableTargets.Count > 0 && payload.Mode == CopyMode.Delete)
+                    || (replaceableTargets.Count > 0 && !replaceableTargets.All(target => CopyPlanner.IsSameOrInside(Path.TrimEndingDirectorySeparator(Path.GetFullPath(target)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(payload.Destination)))))
                 ? null
                 : new CopyRequest(payload.Sources, payload.Destination, payload.Mode)
                 {
                     RemoveIfEmpty = removeIfEmpty,
                     ContentsOnly = payload.ContentsOnly,
                     ExcludedFolderNames = excludedFolders,
+                    RetrySources = retrySources,
+                    ReplaceableTargets = replaceableTargets,
                 };
         }
         catch (JsonException)
@@ -113,20 +139,58 @@ public static unsafe class ElevatedJob
         }
     }
 
+    private static string StripExtendedPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            return @"\\" + path[8..];
+        return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+    }
+
     /// <summary>
-    /// This process's own jobs folder, or another account's "…\NaxCopy\jobs": when a standard user approves UAC with a
+    /// This process's own jobs folder, or one under a registered Windows profile: when a standard user approves UAC with a
     /// separate administrator's password, the elevated process runs in that administrator's profile, while the job
     /// file was written into the standard user's. Neither the folder nor its parent may be a link.
     /// </summary>
-    private static bool IsJobFolder(string folder, string jobDirectory)
+    private static bool IsJobFolder(string folder, string jobDirectory, bool compareFinal = false)
     {
         folder = folder.TrimEnd('\\');
-        var own = string.Equals(folder, Path.GetFullPath(jobDirectory).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        if (!Directory.Exists(folder) || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+            return false;
         var parent = Path.GetDirectoryName(folder);
-        var named = parent is not null && string.Equals(Path.GetFileName(folder), "jobs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(Path.GetFileName(parent), "NaxCopy", StringComparison.OrdinalIgnoreCase);
-        return (own || named) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0
-            && (parent is null || (File.GetAttributes(parent) & FileAttributes.ReparsePoint) == 0);
+        if (parent is not null && (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
+            return false;
+        var resolvedFolder = compareFinal ? (FileIdentity.FinalPath(folder) ?? folder).TrimEnd('\\') : folder;
+        if (!string.Equals(resolvedFolder, folder, StringComparison.OrdinalIgnoreCase))
+        {
+            if ((File.GetAttributes(resolvedFolder) & FileAttributes.ReparsePoint) != 0)
+                return false;
+            var resolvedParent = Path.GetDirectoryName(resolvedFolder);
+            if (resolvedParent is not null && (File.GetAttributes(resolvedParent) & FileAttributes.ReparsePoint) != 0)
+                return false;
+        }
+        var fullOwn = Path.GetFullPath(jobDirectory).TrimEnd('\\');
+        var expectedOwn = compareFinal ? (FileIdentity.FinalPath(fullOwn) ?? fullOwn).TrimEnd('\\') : fullOwn;
+        var own = string.Equals(resolvedFolder, expectedOwn, StringComparison.OrdinalIgnoreCase);
+        return own || IsRegisteredProfileJobFolder(resolvedFolder, compareFinal);
+    }
+
+    private static bool IsRegisteredProfileJobFolder(string folder, bool compareFinal)
+    {
+        using var profiles = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList");
+        if (profiles is null) return false;
+        foreach (var sid in profiles.GetSubKeyNames())
+        {
+            using var profile = profiles.OpenSubKey(sid);
+            if (profile?.GetValue("ProfileImagePath") is string path && Path.IsPathFullyQualified(path))
+            {
+                var candidate = Path.Combine(path, "AppData", "Local", "NaxCopy", "jobs");
+                if (compareFinal && Directory.Exists(candidate))
+                    candidate = (FileIdentity.FinalPath(candidate) ?? candidate).TrimEnd('\\');
+                if (string.Equals(folder, candidate, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>The names <see cref="Prepare"/> writes: 32 hex digits and ".json".</summary>

@@ -22,7 +22,7 @@ if (args is ["--child-history", var historyFile, var historyTag])
 Environment.SetEnvironmentVariable("NAXCOPY_PIPE_SUFFIX", "-smoketest");
 var secondIndex = Array.IndexOf(args, "--second-volume");
 var root = Path.Combine(Path.GetTempPath(), "NaxCopySmoke");
-var otherRoot = secondIndex >= 0 ? Path.Combine(args[secondIndex + 1], "NaxCopySmoke") : null;
+var otherRoot = secondIndex >= 0 ? Path.GetFullPath(Path.Combine(args[secondIndex + 1], "NaxCopySmoke")) : null;
 var failures = 0;
 var smallLargeThreshold = new CopyTuning(8, 2, 64 * 1024, LargeFilesAfterSmall: false);
 
@@ -98,7 +98,11 @@ if (otherRoot is not null)
 
 try
 {
-    await RegressionTests.RunAsync(root, Check);
+    await DeleteElevationRegressionTests.RunAsync(root, otherRoot, Check);
+    if (args.Contains("--delete-permissions-only"))
+        return failures == 0 ? 0 : 1;
+
+    await RegressionTests.RunAsync(root, otherRoot, Check);
     if (args.Contains("--regressions-only"))
         return failures == 0 ? 0 : 1;
 
@@ -440,11 +444,11 @@ try
     Check(ElevatedJob.Load(wrongHashArgs, jobDirectory) is null && File.Exists(wrongHashFile),
         "elevated job: a job file whose hash doesn't match is refused and not deleted");
     File.Delete(wrongHashFile);
-    // UAC approved with another administrator's password: the elevated process has its own profile.
+    // A folder with the same suffix outside a registered Windows profile is not a UAC job directory.
     var otherUserJobs = Path.Combine(root, "OtherUser", "NaxCopy", "jobs");
     var otherUserArgs = ElevatedJob.Prepare(elevatedRequest, otherUserJobs);
-    Check(ElevatedJob.Load(otherUserArgs, jobDirectory) is { Mode: CopyMode.Move } && !Directory.EnumerateFiles(otherUserJobs).Any(),
-        "elevated job: a job written into the invoking user's jobs folder loads in an administrator's process with another profile");
+    Check(ElevatedJob.Load(otherUserArgs, jobDirectory) is null && Directory.EnumerateFiles(otherUserJobs).Any(),
+        "elevated job: a matching folder suffix outside a Windows profile is refused and the file stays intact");
     var renamedArgs = ElevatedJob.Prepare(elevatedRequest, jobDirectory).ToList();
     var renamedFile = Path.Combine(jobDirectory, "precious.json");
     File.Move(renamedArgs[renamedArgs.IndexOf("--job") + 1], renamedFile);

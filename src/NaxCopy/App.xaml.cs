@@ -78,6 +78,8 @@ public partial class App : Application
                 Window = new MainWindow();
                 Window.ShowAndActivate();
                 var elevatedOptions = Settings.CreateOptions();
+                if (job.ReplaceableTargets.Count > 0)
+                    elevatedOptions.ReplaceableTargets = job.ReplaceableTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 _ = Task.Run(() => Queue.Enqueue(job, elevatedOptions, ConflictPrompt.AskAsync));
                 return;
             }
@@ -143,6 +145,7 @@ public partial class App : Application
     // every further hand-off (Explorer then does the work itself), so nothing can be acknowledged and then lost with
     // the process (review 2026-10-27).
     private static readonly Lock ExitGate = new();
+    private static readonly CancellationTokenSource ExitCancellation = new();
     private static bool _exiting;
     private static int _closeQuestionsOpen;
     private static App? _instance;
@@ -172,6 +175,7 @@ public partial class App : Application
                 return false;
             _exiting = true;
         }
+        ExitCancellation.Cancel();
         if (_instance?._server is { } server)
         {
             _instance._server = null;
@@ -196,6 +200,8 @@ public partial class App : Application
     {
         if (request.Mode == CopyMode.Delete)
         {
+            if (request.EmptyRecycleBin && request.Destination.Length == 0 && request.Sources.Count == 0)
+                return Accept(request, () => _ = ConfirmEmptyRecycleBinAsync());
             if (request.Sources.Count == 0 || !request.Sources.All(IsDeletablePath)
                 || (request.Destination.Length > 0 && !IsDeletablePath(request.Destination)))
                 return false;
@@ -283,6 +289,63 @@ public partial class App : Application
             HandoffsDone(1);
     }
 
+    /// <summary>"Empty Recycle Bin with Nax-Copy" from the Recycle Bin menu: collects all local $RECYCLE.BIN items and asks once.</summary>
+    private static async Task ConfirmEmptyRecycleBinAsync()
+    {
+        List<string> paths;
+        try
+        {
+            paths = await Task.Run(() => CopyJob.CollectRecycleBinItems());
+        }
+        catch (Exception ex)
+        {
+            WriteCrashLog(ex);
+            HandoffsDone(1);
+            return;
+        }
+
+        if (paths.Count == 0)
+        {
+            try
+            {
+                CopyJob.RefreshRecycleBinIcon();
+                await Task.Run(() => MessageBox(0, LocalizationService.Get("RecycleBinAlreadyEmpty"), "Nax-Copy", 0x40 /* MB_ICONINFORMATION */));
+            }
+            catch (Exception ex)
+            {
+                WriteCrashLog(ex);
+            }
+            finally
+            {
+                HandoffsDone(1);
+            }
+            return;
+        }
+
+        var confirmed = false;
+        try
+        {
+            Window?.ShowAndActivate();
+            await DialogGate.WaitAsync();
+            try
+            {
+                confirmed = Window is not null && await DeletePrompt.AskAsync(Window, paths, emptyRecycleBin: true);
+            }
+            finally
+            {
+                DialogGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteCrashLog(ex);
+        }
+        if (confirmed)
+            Enqueue(new CopyRequest(paths, "", CopyMode.Delete), isRetry: false, handoffs: 1, confirmedInApp: true);
+        else
+            HandoffsDone(1);
+    }
+
     /// <summary>A full path that is not a drive's root folder.</summary>
     private static bool IsDeletablePath(string path) =>
         Path.IsPathFullyQualified(path)
@@ -340,7 +403,7 @@ public partial class App : Application
     /// nobody confirmed here and that needs administrator rights is listed in a Nax-Copy question before the UAC
     /// prompt, which itself only says "Nax-Copy" (review 2026-10-27).
     /// </param>
-    internal static void Enqueue(CopyRequest copyRequest, bool isRetry, int handoffs = 0, bool confirmedInApp = false)
+    internal static void Enqueue(CopyRequest copyRequest, bool isRetry, int handoffs = 0, bool confirmedInApp = false, bool forceElevation = false)
     {
         var options = Settings.CreateOptions();
         var declined = LocalizationService.Get("ElevationDeclined"); // resources are read on the UI thread
@@ -350,7 +413,7 @@ public partial class App : Application
         {
             try
             {
-                if (!IsElevated && FolderAccess.NeedsElevation(copyRequest))
+                if (!IsElevated && (forceElevation || FolderAccess.NeedsElevation(copyRequest, ExitCancellation.Token)))
                 {
                     if (copyRequest.Mode == CopyMode.Delete && !confirmedInApp && !AskBeforeElevatedDelete(copyRequest))
                         return;
@@ -363,6 +426,10 @@ public partial class App : Application
                 }
                 Dispatcher.TryEnqueue(() => Window?.ShowAndActivate());
                 Queue.Enqueue(copyRequest, options, ConflictPrompt.AskAsync, isRetry);
+            }
+            catch (OperationCanceledException) when (ExitCancellation.IsCancellationRequested)
+            {
+                // Exiting while checking permissions; nothing queued.
             }
             catch (Exception ex)
             {
@@ -452,6 +519,8 @@ public partial class App : Application
     /// </summary>
     private static HandoffRequest? ParseRequest(List<string> arguments)
     {
+        if (arguments.Count == 1 && arguments[0].Equals("empty-recycle-bin", StringComparison.OrdinalIgnoreCase))
+            return new HandoffRequest(CopyMode.Delete, "", []) { Confirm = true, EmptyRecycleBin = true };
         var isDelete = arguments.Count >= 2 && arguments[0].Equals("delete", StringComparison.OrdinalIgnoreCase);
         var isCopy = arguments.Count >= 3 && arguments[0].ToLowerInvariant() is "copy" or "move";
         if (!isDelete && !isCopy)
@@ -532,7 +601,13 @@ public partial class App : Application
         Window = new MainWindow(); // stays hidden unless the sync fails
         var options = ScheduledSync.CreateOptions(Settings);
         var job = await Task.Run(() => Queue.Enqueue(ScheduledSync.Request(schedule), options));
-        var result = await job.Completion!;
+        while (!job.Completion!.IsCompleted)
+        {
+            await Task.WhenAny(job.Completion, Task.Delay(500));
+            if (!Window.IsShown && job.Job.Progress.Snapshot().WaitingFor is not null)
+                Window.ShowAndActivate();
+        }
+        var result = await job.Completion;
         for (var i = 0; i < 100 && !Window.HasRecorded(job.Id); i++)
             await Task.Delay(50); // the window writes the history entry when it sees the job finish
         await Window.HistoryWritten();
