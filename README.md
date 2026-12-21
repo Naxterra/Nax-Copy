@@ -2,7 +2,7 @@
 
 Nax-Copy replaces Explorer's copy and move, and it is built for folders with many small files. It takes over Ctrl+V, drag and drop and permanent Shift+Del folder deletes in Explorer, and it adds "Mit Nax-Copy löschen" and "Papierkorb mit Nax-Copy leeren" to the context menu. It is a personal project for Windows 11 x64.
 
-## Status (0.1.18)
+## Status (0.1.19)
 
 | Part | State |
 |---|---|
