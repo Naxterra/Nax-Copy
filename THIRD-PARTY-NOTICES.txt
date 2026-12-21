@@ -1,8 +1,8 @@
 THIRD-PARTY NOTICES
 
-Nax-Copy is licensed under the Nax Source-Available License 1.0 (see the file LICENSE). The program folder also contains the components below, which belong to their authors and are licensed under their own terms. This file reproduces their copyright lines, license texts and notices, each taken from the component's own package.
+Nax-Copy is licensed under the Nax Source-Available License 1.1 (see the file LICENSE). The program folder also contains the components below, which belong to their authors and are licensed under their own terms. This file reproduces their copyright lines, license texts and notices, each taken from the component's own package.
 
-The list was derived from the files that the release build actually places in the program folder, not from the project file: every shipped file was matched by content hash against the NuGet packages it came from. Packages that only appear in the dependency list but contribute no file to the shipped output (for example the Windows App SDK Base package) are not listed. Build-only tools, the compiler, the installer toolset and the test framework are not part of the shipped output and are not listed. The Nax-Copy files themselves (Nax-Copy.exe, nxcopy.exe, NaxCopy.Core.dll, NaxCopyShell.dll) are covered by the Nax Source-Available License 1.0.
+The list was derived from the files that the release build actually places in the program folder, not from the project file: every shipped file was matched by content hash against the NuGet packages it came from. Packages that only appear in the dependency list but contribute no file to the shipped output (for example the Windows App SDK Base package) are not listed. Build-only tools, the compiler, the installer toolset and the test framework are not part of the shipped output and are not listed. The Nax-Copy files themselves (Nax-Copy.exe, nxcopy.exe, NaxCopy.Core.dll, NaxCopyShell.dll) are covered by the Nax Source-Available License 1.1.
 
 ==============================================================================
 COMPONENTS
