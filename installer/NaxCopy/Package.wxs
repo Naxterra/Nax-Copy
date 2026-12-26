@@ -182,8 +182,10 @@
         Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <!--
-      Never close Explorer. A file in use there (NaxCopyShell.dll) is replaced at the next restart instead: no Restart
-      Manager, no files-in-use dialog (see the UI below), no restart prompt.
+      Never close Explorer. MSIRESTARTMANAGERCONTROL=Disable disables Restart Manager so Explorer is never shut down or
+      restarted, and REBOOT=ReallySuppress suppresses reboot prompts. FilesInUse and MsiRMFilesInUse must still be
+      authored in the Dialog table: when InstallValidate detects a locked file (such as NaxCopyShell.dll in Explorer)
+      with Restart Manager disabled, Windows Installer opens FilesInUse and fails with Error 2803 if it is missing.
       Nax-Copy itself is asked to close (WM_CLOSE, as when the user closes its window) before files are replaced, so an
       upgrade doesn't leave an old Nax-Copy.exe running next to new files (review 2026-10-27). It is never killed: with
       a job running it asks the user, and if it stays open its files are replaced at the next restart as before.
@@ -197,9 +199,8 @@
     <WixVariable Id="WixUIDialogBmp" Value="$(sys.SOURCEFILEDIR)..\..\src\NaxCopy\Assets\InstallerDialog.png" />
 
     <!--
-      WixUI_InstallDir (WiX 6.0.2, src/ext/UI/wixlib/WixUI_InstallDir.wxs) without the FilesInUse and MsiRMFilesInUse
-      dialogs. Without an authored FilesInUse dialog, InstallValidate continues silently and files in use are replaced
-      at restart. The pages are Welcome, License, Destination folder and Install, as before.
+      WixUI_InstallDir (WiX 6.0.2, src/ext/UI/wixlib/WixUI_InstallDir.wxs). The pages are Welcome, License, Destination
+      folder and Install; FilesInUse and MsiRMFilesInUse are referenced so InstallValidate never fails with Error 2803.
     -->
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
     <UI Id="NaxCopy_InstallDir">
@@ -212,6 +213,8 @@
       <DialogRef Id="DiskCostDlg" />
       <DialogRef Id="ErrorDlg" />
       <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
       <DialogRef Id="PrepareDlg" />
       <DialogRef Id="ProgressDlg" />
       <DialogRef Id="ResumeDlg" />

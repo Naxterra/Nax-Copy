@@ -4,7 +4,8 @@
 
 - "Empty Recycle Bin with Nax-Copy" no longer blocks closing the window with a false running-jobs warning while the "already empty" notice is open, brings standalone notice dialogs to the foreground (or shows an in-app dialog when the main window is already open), and ignores duplicate clicks while a confirmation is already in progress.
 - Delete and Recycle Bin confirmation prompts build their preview off the UI thread and bound `$I` record reads on large selections so opening the prompt stays responsive.
-- Updated the license to the Nax Source-Available License 1.1.
+- Fixed Windows Installer Error 2803 during upgrades when a locked file is detected by authoring `FilesInUse` and `MsiRMFilesInUse` in the MSI dialog table while keeping Restart Manager disabled so Explorer is never closed.
+- Updated the license and installer license text to the Nax Source-Available License 1.1.
 
 ## 0.1.18 (2026-11-25)
 
