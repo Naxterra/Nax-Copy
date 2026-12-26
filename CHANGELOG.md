@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.19 (2026-12-26)
+
+- "Empty Recycle Bin with Nax-Copy" no longer blocks closing the window with a false running-jobs warning while the "already empty" notice is open, brings standalone notice dialogs to the foreground (or shows an in-app dialog when the main window is already open), and ignores duplicate clicks while a confirmation is already in progress.
+- Delete and Recycle Bin confirmation prompts build their preview off the UI thread and bound `$I` record reads on large selections so opening the prompt stays responsive.
+- Updated the license to the Nax Source-Available License 1.1.
+
 ## 0.1.18 (2026-11-25)
 
 - Explorer's built-in "Empty Recycle Bin" and deletes inside the Recycle Bin stay with Explorer so recycled files and folders never split across two progress windows, and the Recycle Bin context menu now offers "Empty Recycle Bin with Nax-Copy" ("Papierkorb mit Nax-Copy leeren") alongside `nxcopy empty-recycle-bin` to permanently remove both recycled files and folders plus their `$I` records in one job, show their original names in the confirmation prompt, and refresh the Recycle Bin icon afterwards.

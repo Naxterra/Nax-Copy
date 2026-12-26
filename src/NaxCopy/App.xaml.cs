@@ -88,7 +88,7 @@ public partial class App : Application
             var request = ParseRequest(arguments);
             if (ReferenceEquals(request, RefusedCommandLine))
             {
-                MessageBox(0, LocalizationService.Get("CommandLineRefused"), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+                MessageBox(0, LocalizationService.Get("CommandLineRefused"), "Nax-Copy", 0x30 | MessageBoxSetForeground);
                 Exit();
                 return;
             }
@@ -103,7 +103,7 @@ public partial class App : Application
                 // Another Nax-Copy runs in this session: give it the job (or ask it to show itself) and leave. If it
                 // doesn't take it, say so: the request would otherwise vanish without a trace.
                 if (!await HandoffProtocol.SendAsync(request ?? HandoffRequest.Activate, TimeSpan.FromSeconds(5)) && request is not null)
-                    MessageBox(0, LocalizationService.Get("HandoffFailed"), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+                    MessageBox(0, LocalizationService.Get("HandoffFailed"), "Nax-Copy", 0x30 | MessageBoxSetForeground);
                 Exit();
                 return;
             }
@@ -116,7 +116,7 @@ public partial class App : Application
                 // The same checks and the same question as a hand-off from Explorer or another program.
                 if (!OnHandoff(request))
                 {
-                    MessageBox(0, LocalizationService.Get("CommandLineRefused"), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+                    MessageBox(0, LocalizationService.Get("CommandLineRefused"), "Nax-Copy", 0x30 | MessageBoxSetForeground);
                     Window.ShowAndActivate();
                 }
             }
@@ -185,6 +185,10 @@ public partial class App : Application
     }
 
     private static string JobDirectory => Path.Combine(SettingsStore.DataDirectory, "jobs");
+
+    private const uint MessageBoxSetForeground = 0x00010000;
+    private static int _emptyRecycleBinInProgress;
+    private static int _emptyBinNoticesOpen;
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int MessageBox(nint owner, string text, string caption, uint type);
@@ -268,11 +272,12 @@ public partial class App : Application
         var confirmed = false;
         try
         {
+            var preview = await Task.Run(() => CopyJob.BuildDeletePreview(request.Sources));
             Window?.ShowAndActivate();
             await DialogGate.WaitAsync();
             try
             {
-                confirmed = Window is not null && await DeletePrompt.AskAsync(Window, request.Sources);
+                confirmed = Window is not null && await DeletePrompt.AskAsync(Window, request.Sources, precomputedPreview: preview);
             }
             finally
             {
@@ -292,58 +297,113 @@ public partial class App : Application
     /// <summary>"Empty Recycle Bin with Nax-Copy" from the Recycle Bin menu: collects all local $RECYCLE.BIN items and asks once.</summary>
     private static async Task ConfirmEmptyRecycleBinAsync()
     {
-        List<string> paths;
-        try
+        // Deduplicate rapid repeat clicks so a second request does not stack a second confirmation or an "already empty" prompt.
+        if (Interlocked.CompareExchange(ref _emptyRecycleBinInProgress, 1, 0) != 0)
         {
-            paths = await Task.Run(() => CopyJob.CollectRecycleBinItems());
-        }
-        catch (Exception ex)
-        {
-            WriteCrashLog(ex);
+            if (Window is { IsShown: true })
+                Window.ShowAndActivate();
             HandoffsDone(1);
             return;
         }
 
-        if (paths.Count == 0)
+        var ownsGuard = true;
+        try
         {
+            List<string> paths;
             try
             {
-                CopyJob.RefreshRecycleBinIcon();
-                await Task.Run(() => MessageBox(0, LocalizationService.Get("RecycleBinAlreadyEmpty"), "Nax-Copy", 0x40 /* MB_ICONINFORMATION */));
+                paths = await Task.Run(() => CopyJob.CollectRecycleBinItems());
+            }
+            catch (Exception ex)
+            {
+                WriteCrashLog(ex);
+                HandoffsDone(1);
+                return;
+            }
+
+            if (paths.Count == 0)
+            {
+                // Release both the hand-off and the in-progress guard before showing the informational notice so it
+                // never counts as a running job on close and never blocks a subsequent empty-bin request.
+                ownsGuard = false;
+                Volatile.Write(ref _emptyRecycleBinInProgress, 0);
+                HandoffsDone(1);
+                try
+                {
+                    var emptyMessage = LocalizationService.Get("RecycleBinAlreadyEmpty");
+                    CopyJob.RefreshRecycleBinIcon();
+                    if (Window is { IsShown: true } window)
+                    {
+                        window.ShowAndActivate();
+                        await DialogGate.WaitAsync();
+                        try
+                        {
+                            var dialog = new Microsoft.UI.Xaml.Controls.ContentDialog
+                            {
+                                Title = "Nax-Copy",
+                                Content = emptyMessage,
+                                CloseButtonText = LocalizationService.Get("Close"),
+                                DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close,
+                            };
+                            await window.ShowDialogAsync(dialog);
+                        }
+                        finally
+                        {
+                            DialogGate.Release();
+                        }
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref _emptyBinNoticesOpen);
+                        try
+                        {
+                            await Task.Run(() => MessageBox(0, emptyMessage, "Nax-Copy", 0x40 | MessageBoxSetForeground));
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref _emptyBinNoticesOpen);
+                        }
+                        if (Queue.Jobs.Count == 0 && !HasPendingHandoffs && Volatile.Read(ref _emptyBinNoticesOpen) == 0
+                            && Window is { IsShown: false } && TryBeginExit(force: false))
+                            Current.Exit();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    WriteCrashLog(ex);
+                }
+                return;
+            }
+
+            var confirmed = false;
+            try
+            {
+                var preview = await Task.Run(() => CopyJob.BuildDeletePreview(paths));
+                Window?.ShowAndActivate();
+                await DialogGate.WaitAsync();
+                try
+                {
+                    confirmed = Window is not null && await DeletePrompt.AskAsync(Window, paths, emptyRecycleBin: true, precomputedPreview: preview);
+                }
+                finally
+                {
+                    DialogGate.Release();
+                }
             }
             catch (Exception ex)
             {
                 WriteCrashLog(ex);
             }
-            finally
-            {
+            if (confirmed)
+                Enqueue(new CopyRequest(paths, "", CopyMode.Delete), isRetry: false, handoffs: 1, confirmedInApp: true);
+            else
                 HandoffsDone(1);
-            }
-            return;
         }
-
-        var confirmed = false;
-        try
+        finally
         {
-            Window?.ShowAndActivate();
-            await DialogGate.WaitAsync();
-            try
-            {
-                confirmed = Window is not null && await DeletePrompt.AskAsync(Window, paths, emptyRecycleBin: true);
-            }
-            finally
-            {
-                DialogGate.Release();
-            }
+            if (ownsGuard)
+                Volatile.Write(ref _emptyRecycleBinInProgress, 0);
         }
-        catch (Exception ex)
-        {
-            WriteCrashLog(ex);
-        }
-        if (confirmed)
-            Enqueue(new CopyRequest(paths, "", CopyMode.Delete), isRetry: false, handoffs: 1, confirmedInApp: true);
-        else
-            HandoffsDone(1);
     }
 
     /// <summary>A full path that is not a drive's root folder.</summary>
@@ -539,7 +599,7 @@ public partial class App : Application
     private static async void ExitIfNothingArrives()
     {
         await Task.Delay(TimeSpan.FromSeconds(30));
-        if (Queue.Jobs.Count == 0 && Window is { IsShown: false } && TryBeginExit(force: false))
+        if (Queue.Jobs.Count == 0 && Volatile.Read(ref _emptyBinNoticesOpen) == 0 && Window is { IsShown: false } && TryBeginExit(force: false))
             Current.Exit();
     }
 
@@ -578,7 +638,7 @@ public partial class App : Application
         if (ScheduleStore.TryLoad() is not { } schedules)
         {
             // The schedules exist but can't be read: say so, or the sync would silently stop happening (review 2026-10-30).
-            MessageBox(0, LocalizationService.Format("SchedulesUnreadable", ScheduleStore.FilePath), "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+            MessageBox(0, LocalizationService.Format("SchedulesUnreadable", ScheduleStore.FilePath), "Nax-Copy", 0x30 | MessageBoxSetForeground);
             Exit();
             return;
         }
@@ -587,7 +647,7 @@ public partial class App : Application
         {
             // A schedule that can't run as it is (two sources of the same name in a file edited by hand, for example)
             // says so instead of stopping without a trace (review 2026-10-30).
-            MessageBox(0, $"{schedule.Name}: {LocalizationService.Get("ScheduleProblem" + problem)}", "Nax-Copy", 0x30 /* MB_ICONWARNING */);
+            MessageBox(0, $"{schedule.Name}: {LocalizationService.Get("ScheduleProblem" + problem)}", "Nax-Copy", 0x30 | MessageBoxSetForeground);
             Exit();
             return;
         }

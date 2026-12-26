@@ -515,6 +515,27 @@ internal static class RegressionTests
                   && CopyJob.ReadRecycleBinOriginalPath(iOrphan) == @"C:\Users\Demo\orphan.log",
                 "recycle bin collection: enumerates files, folders, and orphan $I records while skipping desktop.ini and other users");
 
+            var sameFolderPreview = CopyJob.BuildDeletePreview([rFile, rFolder, iOrphan], maxShown: 5, maxFolderScan: 64);
+            check(sameFolderPreview.CommonFolder == @"C:\Users\Demo"
+                  && sameFolderPreview.Lines.SequenceEqual(["file.txt", "folder", "orphan.log"]),
+                "delete preview: resolves Recycle Bin $I records and groups a small same-folder selection under its shared folder");
+
+            var multiFolderPreview = CopyJob.BuildDeletePreview([rFile, @"D:\Other\item.txt"], maxShown: 5, maxFolderScan: 64);
+            check(multiFolderPreview.CommonFolder is null
+                  && multiFolderPreview.Lines.SequenceEqual([@"C:\Users\Demo\file.txt", @"D:\Other\item.txt"]),
+                "delete preview: shows full paths when items come from different folders");
+
+            var largeSelection = new List<string> { rFile, rFolder, iOrphan };
+            for (var i = 0; i < 80; i++)
+                largeSelection.Add(Path.Combine(mountedUserBin, $"$RFAKE{i:D3}.bin"));
+            var largePreview = CopyJob.BuildDeletePreview(largeSelection, maxShown: 5, maxFolderScan: 64);
+            check(largePreview.CommonFolder is null
+                  && largePreview.Lines.Count == 5
+                  && largePreview.Lines[0] == @"C:\Users\Demo\file.txt"
+                  && largePreview.Lines[1] == @"C:\Users\Demo\folder"
+                  && largePreview.Lines[2] == @"C:\Users\Demo\orphan.log",
+                "delete preview: bounds $I record reads on large Recycle Bin selections and shows full paths");
+
             var emptyBinResult = await new CopyJob(new CopyRequest(collected, "", CopyMode.Delete)).RunAsync();
             check(emptyBinResult.Failures.Count == 0
                   && !File.Exists(rFile) && !File.Exists(iFile)

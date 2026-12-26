@@ -161,9 +161,9 @@ public sealed unsafe partial class CopyJob
         try
         {
             var binParent = Path.GetDirectoryName(bin)?.TrimEnd('\\');
-            var atDriveRoot = string.Equals(Path.GetPathRoot(bin)?.TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
-            var atMountRoot = string.Equals(VolumeProbe.GetVolumeRoot(bin).TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
-            return atDriveRoot || atMountRoot;
+            if (string.Equals(Path.GetPathRoot(bin)?.TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return string.Equals(VolumeProbe.GetVolumeRoot(bin).TrimEnd('\\'), binParent, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is IOException or ArgumentException)
         {
@@ -304,6 +304,59 @@ public sealed unsafe partial class CopyJob
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Builds the preview lines for a delete confirmation prompt without scanning hundreds or thousands of Recycle Bin
+    /// $I records on the UI thread. Shows filenames plus their shared folder when all items (up to
+    /// <paramref name="maxFolderScan"/>) share one folder; otherwise shows full paths for the first
+    /// <paramref name="maxShown"/> items.
+    /// </summary>
+    public static (IReadOnlyList<string> Lines, string? CommonFolder) BuildDeletePreview(
+        IReadOnlyList<string> paths,
+        int maxShown = 5,
+        int maxFolderScan = 64)
+    {
+        if (paths.Count == 0 || maxShown <= 0)
+            return ([], null);
+
+        static string DisplayPath(string path) => ReadRecycleBinOriginalPath(path) ?? path;
+
+        var previewCount = Math.Min(paths.Count, maxShown);
+        var preview = new List<string>(previewCount);
+        string? commonFolder = null;
+        var singleFolder = paths.Count <= maxFolderScan;
+
+        for (var i = 0; i < previewCount; i++)
+        {
+            var display = DisplayPath(paths[i]);
+            preview.Add(display);
+            if (!singleFolder)
+                continue;
+            var folder = Path.GetDirectoryName(display.TrimEnd('\\'));
+            if (i == 0)
+                commonFolder = folder;
+            else if (!string.Equals(commonFolder, folder, StringComparison.OrdinalIgnoreCase))
+                singleFolder = false;
+        }
+
+        if (singleFolder)
+        {
+            for (var i = previewCount; i < paths.Count; i++)
+            {
+                var display = DisplayPath(paths[i]);
+                var folder = Path.GetDirectoryName(display.TrimEnd('\\'));
+                if (!string.Equals(commonFolder, folder, StringComparison.OrdinalIgnoreCase))
+                {
+                    singleFolder = false;
+                    break;
+                }
+            }
+        }
+
+        if (singleFolder && commonFolder is not null)
+            return (preview.Select(static p => Path.GetFileName(p.TrimEnd('\\'))).ToList(), commonFolder);
+        return (preview.Select(static p => p.TrimEnd('\\')).ToList(), null);
     }
 
     /// <summary>
